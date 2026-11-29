@@ -1,0 +1,22 @@
+[Unit]
+Description=NaturalistAtlas Collector (iNaturalist / GBIF ETL scheduler)
+After=network.target
+Wants=postgresql.service redis-server.service
+
+[Service]
+Environment=HOME=/opt/naturalist/home
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/naturalist/collector
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_ENVIRONMENT=Production
+# 采集器解析 iNat / GBIF 的大 JSON 响应，Workstation GC 控制常驻内存 / keep resident memory low when parsing large ETL payloads
+Environment=DOTNET_gcServer=0
+ExecStart=/opt/naturalist/collector/Rampage.NaturalistAtlas.Collector
+Restart=always
+RestartSec=3
+SyslogIdentifier=naturalist-collector
+
+[Install]
+WantedBy=multi-user.target

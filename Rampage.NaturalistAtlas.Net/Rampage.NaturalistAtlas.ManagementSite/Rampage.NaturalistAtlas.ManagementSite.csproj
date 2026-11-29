@@ -19,6 +19,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 登录验证码经 Rampage.Management.Web → Rampage.Drawing → SkiaSharp 2.88.8，而 2.88.8 基础包不含 Linux 原生库，
+         linux-x64 发布产物里没有 libSkiaSharp.so，线上生成验证码会抛 SKImageInfo 类型初始化异常。
+         与 Rampage.Me.ManagementSite 一致：补上带原生资产的 SkiaSharp 4.x。 -->
+    <!-- Login captcha renders through SkiaSharp; the 2.88.8 base package ships no Linux native library,
+         so the linux-x64 publish would lack libSkiaSharp.so. Mirror Rampage.Me.ManagementSite. -->
+    <!-- Linux 原生库必须用带 fontconfig 的版本：NoDependencies 版不做系统字体发现，点选验证码的汉字会整体空白。 -->
+    <!-- The Linux native asset must be the fontconfig build; the NoDependencies variant renders captcha glyphs blank. -->
+    <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.153.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Folder Include="Models\" />
     <Folder Include="wwwroot\AdminFiles\" />
     <Folder Include="wwwroot\assets\css\" />

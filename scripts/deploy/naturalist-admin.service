@@ -1,0 +1,23 @@
+[Unit]
+Description=NaturalistAtlas ManagementSite (natureadmin)
+After=network.target
+Wants=postgresql.service redis-server.service
+
+[Service]
+Environment=HOME=/opt/naturalist/home
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/naturalist/admin
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5213
+# 与 naturalist-webapi.service 一致：Workstation GC 省内存 / workstation GC to save memory
+Environment=DOTNET_gcServer=0
+ExecStart=/opt/naturalist/admin/Rampage.NaturalistAtlas.ManagementSite
+Restart=always
+RestartSec=3
+SyslogIdentifier=naturalist-admin
+
+[Install]
+WantedBy=multi-user.target

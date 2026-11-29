@@ -5,7 +5,19 @@
       "Microsoft.AspNetCore": "Warning"
     }
   },
-  "AllowedHosts": "*",
+  "AllowedHosts": "natureadmin.1986z.com",
+  "ForwardedHeaders": {
+    "Enabled": true,
+    "KnownProxies": [ "127.0.0.1" ],
+    "KnownNetworks": [],
+    "ForwardLimit": 1,
+    "ClientIpMode": "Connection"
+  },
+  "LoginCaptcha": {
+    "Enabled": true,
+    "CodeTypes": null,
+    "ExpireSeconds": 300
+  },
   "Cors": {
     "Enabled": false,
     "AllowLocalhost": false,

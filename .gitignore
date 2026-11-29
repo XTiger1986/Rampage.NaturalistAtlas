@@ -47,5 +47,8 @@ obj-ci/
 test-results/
 *.trx
 
+# 部署产物与服务器密钥（本地暂存 / Deploy artifacts and server secrets (local staging)
+artifacts/
+
 # 运行时数据目录（上传内容，非源码）
 Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.ManagementSite/wwwroot/AdminFiles/

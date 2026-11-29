@@ -5,6 +5,13 @@
       "Microsoft.AspNetCore": "Warning"
     }
   },
+  "ForwardedHeaders": {
+    "Enabled": true,
+    "KnownProxies": [ "127.0.0.1" ],
+    "KnownNetworks": [],
+    "ForwardLimit": 1,
+    "ClientIpMode": "Connection"
+  },
   "DatabaseFactory": {
     "DataAccessTypeName": "Rampage.Dapper.DapperDataAccessor, Rampage.Dapper",
     "Clients": [
@@ -16,7 +23,7 @@
     ]
   },
   "JwtAuthenticationConfig": {
-    "Rampage.SourceX": {
+    "Rampage.NaturalistAtlas": {
       "SecretKey": "af4f4532c14f23615c6db3da5353a2a3547cc9e2f026ee4d5bdaa605dd48e29ed66a780c6bf57de00196a6845432a273184b30ced27224d09f57490696042f67",
       "Issuer": "NaturalistAtlas",
       "Audience": "NaturalistAtlas.Client",
@@ -34,8 +41,7 @@
   "Cors": {
     "AllowLocalhost": false,
     "AllowedOrigins": [
-      "https://www.example.com",
-      "https://m.example.com"
+      "https://nature.1986z.com"
     ]
   },
   "RedisResilience": {
