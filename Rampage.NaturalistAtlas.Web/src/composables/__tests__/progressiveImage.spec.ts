@@ -96,4 +96,14 @@ describe('useProgressiveImage', () => {
     expect(b.displayUrl.value).toBe('https://samesite-host/x2.jpg')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('已知无 CORS 的图床（static.inaturalist.org）：第一张图就不 fetch，直接直载', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const url = 'https://static.inaturalist.org/photos/1/medium.jpg'
+    const { status, displayUrl } = useProgressiveImage(ref(url))
+    await vi.waitFor(() => expect(status.value).toBe('direct'))
+    expect(displayUrl.value).toBe(url)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })

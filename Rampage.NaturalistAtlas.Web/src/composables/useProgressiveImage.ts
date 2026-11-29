@@ -21,12 +21,21 @@ import type { MaybeRefOrGetter } from 'vue'
 export type ImageLoadStatus = 'loading' | 'loaded' | 'direct' | 'error'
 
 /**
+ * 已知不下发 Access-Control-Allow-Origin 的图床：会话第一张图就直接直载，省掉那次必败的 fetch
+ * （iNat 静态图床 static.inaturalist.org 线上实测无 CORS 头；S3 图床会下发 CORS 头，仍走 fetch 取真实进度）
+ * / Hosts known to send no Access-Control-Allow-Origin: the very first image goes straight to direct
+ * loading, sparing one doomed fetch (static.inaturalist.org sends none in production; the S3 host does
+ * allow CORS and keeps the fetch-first path for real progress)
+ */
+const KNOWN_NO_CORS_HOSTS: readonly string[] = ['static.inaturalist.org']
+
+/**
  * 会话级"无 CORS"主机记忆：该主机 fetch 一旦被 CORS 拒绝，后续同主机直接走直载，
  * 避免每张图都白付一次失败请求（浏览器控制台的 CORS 报错也随之收敛到首个）
  * Session-scoped memory of CORS-blocked hosts: after one rejection the host goes straight to
  * direct <img> mode, sparing a wasted request (and console noise) per image
  */
-const corsBlockedHosts = new Set<string>()
+const corsBlockedHosts = new Set<string>(KNOWN_NO_CORS_HOSTS)
 
 /** 图片渐进加载状态 / Progressive image loading state */
 export interface ProgressiveImageState {
