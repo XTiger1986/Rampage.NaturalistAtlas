@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Rampage.Localization;
 using Rampage.Management.Web;
-using Rampage.NaturalistAtlas.Common;
 using Rampage.Web.HealthChecks;
 using Rampage.Web.Middleware;
+using System.Globalization;
 
 namespace Rampage.NaturalistAtlas.ManagementSite
 {
@@ -48,7 +48,13 @@ namespace Rampage.NaturalistAtlas.ManagementSite
             };
 
             ApplicationInitialized += (app, provider) => {
-                LocalizationManager.CultureInfoGetter = LocalizationLogic.GetCultureInfo;
+                // 管理界面固定中文：视图硬编码文案、侧栏菜单（manage_menu）与权限资源名都只有中文，按 Accept-Language
+                // 切到 en-US 会让框架页面标题、分页、状态徽章与资源组名变成英文而其余仍是中文（中英混杂）。
+                // 后台与 Rampage.Me 一律 zh-CN；面向访客的公开 WebApi 仍走 LocalizationLogic.GetCultureInfo。
+                // The admin UI is Chinese-only (hard-coded view text, DB menus, resource names): switching to en-US
+                // by Accept-Language yields a mixed-language UI, so pin zh-CN here like Rampage.Me does; the public
+                // WebApi keeps resolving the culture from Accept-Language.
+                LocalizationManager.CultureInfoGetter = static () => new CultureInfo("zh-CN");
 
                 if (app is WebApplication webApp)
                 {

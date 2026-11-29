@@ -127,6 +127,12 @@
   "OriginalPassword": "原密码",
   "NewPassword": "新密码",
   "EditMyProfile": "修改我的资料",
-  "UploadNewProfilePicture": "上传新头像"
+  "UploadNewProfilePicture": "上传新头像",
+
+  "Dashboard": "运营看板",
+  "Logout": "退出",
+  "Confirm": "确认",
+  "Cancel": "取消",
+  "OperationConfirm": "确认操作"
 
 }

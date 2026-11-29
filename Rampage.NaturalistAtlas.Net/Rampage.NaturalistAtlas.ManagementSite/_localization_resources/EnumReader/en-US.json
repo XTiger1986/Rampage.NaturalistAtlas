@@ -98,5 +98,8 @@
   "AtlasLicense.Pdm": "PDM (Public Domain Mark)",
   "RecordBasis.HumanObservation": "Human Observation",
   "RecordBasis.MachineObservation": "Machine Observation",
-  "RecordBasis.Specimen": "Preserved Specimen"
+  "RecordBasis.Specimen": "Preserved Specimen",
+  "OperationTooFrequent": "Operation too Frequent",
+  "IncorrectVerificationCode": "Incorrect Verification Code",
+  "VerificationCodeExpired": "Verification Code Expired"
 }

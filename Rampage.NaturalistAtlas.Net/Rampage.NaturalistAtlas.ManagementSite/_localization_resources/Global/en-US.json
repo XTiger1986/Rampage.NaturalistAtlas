@@ -127,6 +127,12 @@
   "OriginalPassword": "Original Password",
   "NewPassword": "New Password",
   "EditMyProfile": "Edit My Profile",
-  "UploadNewProfilePicture": "Upload new profile picture"
+  "UploadNewProfilePicture": "Upload new profile picture",
+
+  "Dashboard": "Dashboard",
+  "Logout": "Sign out",
+  "Confirm": "Confirm",
+  "Cancel": "Cancel",
+  "OperationConfirm": "Confirm Operation"
 
 }

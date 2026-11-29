@@ -98,5 +98,8 @@
   "AtlasLicense.Pdm": "PDM（公有领域标记）",
   "RecordBasis.HumanObservation": "人类观察",
   "RecordBasis.MachineObservation": "机器观察",
-  "RecordBasis.Specimen": "标本"
+  "RecordBasis.Specimen": "标本",
+  "OperationTooFrequent": "操作太频繁",
+  "IncorrectVerificationCode": "验证码错误",
+  "VerificationCodeExpired": "验证码已经过期或失效"
 }
