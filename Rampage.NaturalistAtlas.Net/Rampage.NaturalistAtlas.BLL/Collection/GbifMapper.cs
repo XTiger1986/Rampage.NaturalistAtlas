@@ -17,6 +17,27 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <summary>iNaturalist 转发数据集 key（采集时跳过，避免与 iNat 源重复）/ The iNaturalist republish dataset key (skipped at ingest to avoid duplicating the iNat source)</summary>
         public const string INAT_REPUBLISH_DATASET_KEY = "50c9509d-22c7-4a22-a47d-8c48425ef4a7";
 
+        /// <summary>剔除原因：无记录 key / Reject reason: no occurrence key</summary>
+        public const string REJECT_NO_KEY = "无记录key";
+
+        /// <summary>剔除原因：无分类 key / Reject reason: no taxon key</summary>
+        public const string REJECT_NO_TAXON = "无分类key";
+
+        /// <summary>剔除原因：无坐标 / Reject reason: no coordinates</summary>
+        public const string REJECT_NO_COORDINATE = "无坐标";
+
+        /// <summary>剔除原因：缺席 / 未检出 / Reject reason: absent or not detected</summary>
+        public const string REJECT_ABSENT = "缺席/未检出";
+
+        /// <summary>剔除原因：iNat 转发记录 / Reject reason: an iNaturalist republish</summary>
+        public const string REJECT_INAT_REPUBLISH = "iNat转发";
+
+        /// <summary>剔除原因：无静图 / Reject reason: no still image</summary>
+        public const string REJECT_NO_STILL_IMAGE = "无静图";
+
+        /// <summary>剔除原因：观察时间无法解析 / Reject reason: unparseable event date</summary>
+        public const string REJECT_BAD_EVENT_DATE = "日期无法解析";
+
         /// <summary>IUCN 受威胁等级集合（保守口径）/ Threatened IUCN categories (conservative scope)</summary>
         private static readonly HashSet<string> THREATENED_IUCN_CATEGORIES = new HashSet<string> { "VU", "EN", "CR" };
 
@@ -45,8 +66,8 @@ namespace Rampage.NaturalistAtlas.Collection
         };
 
         /// <summary>
-        /// occurrence 记录映射：不满足入库口径返回 null（计 fail_count）
-        /// Map an occurrence: returns null when it fails the ingest baseline (counted as fail)
+        /// occurrence 记录映射：不满足入库口径返回 null（计 fail_count）。需要区分原因时用 <see cref="TryMapObservation"/>
+        /// Map an occurrence: returns null when it fails the ingest baseline (counted as fail); use <see cref="TryMapObservation"/> when the reason matters
         /// </summary>
         /// <param name="dto">源站记录 / The source row</param>
         /// <param name="cityId">归属城市 / The owning city</param>
@@ -54,31 +75,69 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <returns>本库观察行（TaxonId 由编排层回填）/ Our observation row (TaxonId filled by the orchestrator)</returns>
         public static Observation? MapObservation(GbifOccurrenceDto dto, int cityId, DateTime now)
         {
-            // 基线：PRESENT、有坐标、有静图、可解析分类与观察时间；iNat 转发跳过
-            if (dto.Key == null || dto.TaxonKey == null
-                || dto.DecimalLatitude == null || dto.DecimalLongitude == null
-                || dto.OccurrenceStatus != "PRESENT")
+            TryMapObservation(dto, cityId, now, out Observation? observation, out _);
+            return observation;
+        }
+
+        /// <summary>
+        /// occurrence 记录映射（带剔除原因）：不满足入库口径时返回 false，rejectReason 指明是哪一条基线不满足，
+        /// 采集日志据此解释 fail_count 的构成，避免把口径剔除误读成入库故障
+        /// Map an occurrence with the reject reason: returns false with the failing baseline rule, so the sync log can
+        /// explain what fail_count is made of instead of reading as an ingest fault
+        /// </summary>
+        /// <param name="dto">源站记录 / The source row</param>
+        /// <param name="cityId">归属城市 / The owning city</param>
+        /// <param name="now">本批入库时间（UTC）/ The batch ingest time (UTC)</param>
+        /// <param name="observation">映射结果；被剔除时为 null / The mapped row, or null when rejected</param>
+        /// <param name="rejectReason">剔除原因（REJECT_* 常量）；未被剔除时为 null / The reject reason (a REJECT_* constant), or null</param>
+        /// <returns>是否满足入库口径 / Whether the row passes the ingest baseline</returns>
+        public static bool TryMapObservation(GbifOccurrenceDto dto, int cityId, DateTime now, out Observation? observation, out string? rejectReason)
+        {
+            observation = null;
+            rejectReason = null;
+            // 基线：存在（非缺席）、有坐标、有静图、可解析分类与观察时间；iNat 转发跳过
+            // Baseline: present (not absent), coordinates, a still image, parseable taxon and event date; iNat republishes skip
+            if (dto.Key == null)
             {
-                return null;
+                rejectReason = REJECT_NO_KEY;
+                return false;
+            }
+            if (dto.TaxonKey == null)
+            {
+                rejectReason = REJECT_NO_TAXON;
+                return false;
+            }
+            if (dto.DecimalLatitude == null || dto.DecimalLongitude == null)
+            {
+                rejectReason = REJECT_NO_COORDINATE;
+                return false;
+            }
+            if (IsAbsentOccurrence(dto.OccurrenceStatus))
+            {
+                rejectReason = REJECT_ABSENT;
+                return false;
             }
             if (string.Equals(dto.DatasetKey, INAT_REPUBLISH_DATASET_KEY, StringComparison.OrdinalIgnoreCase))
             {
-                return null;
+                rejectReason = REJECT_INAT_REPUBLISH;
+                return false;
             }
 
             GbifMediaDto? photo = FindStillImage(dto.Media);
             if (photo == null)
             {
-                return null;
+                rejectReason = REJECT_NO_STILL_IMAGE;
+                return false;
             }
 
             (DateOnly observedOn, DateTime? observedAt) = ParseEventDate(dto.EventDate);
             if (observedOn == default)
             {
-                return null;
+                rejectReason = REJECT_BAD_EVENT_DATE;
+                return false;
             }
 
-            return new Observation
+            observation = new Observation
             {
                 Id = string.Empty,
                 Source = AtlasSource.Gbif,
@@ -110,6 +169,27 @@ namespace Rampage.NaturalistAtlas.Collection
                 CreateTime = now,
                 UpdateTime = now
             };
+            return true;
+        }
+
+        /// <summary>
+        /// 是否为明确的"缺席"记录。GBIF 已把 occurrenceStatus 词汇从 PRESENT/ABSENT 迁移为 DETECTED/NOT_DETECTED
+        /// （发布说明：occurrenceStatus - Detected or NotDetected），检索侧 occurrenceStatus=PRESENT 过滤会同时返回
+        /// 两种拼写下的存在记录；只剔除明确的缺席/未检出，PRESENT/DETECTED/空值一律视为存在（与 Darwin Core 的缺省语义一致）
+        /// / Whether the row is an explicit absence. GBIF migrated the occurrenceStatus vocabulary from PRESENT/ABSENT to
+        /// DETECTED/NOT_DETECTED, and the search-side occurrenceStatus=PRESENT filter returns both spellings of "present".
+        /// Only explicit absences are rejected; PRESENT, DETECTED and empty all count as present (the Darwin Core default)
+        /// </summary>
+        /// <param name="occurrenceStatus">源站存在状态 / The source occurrence status</param>
+        /// <returns>明确的缺席/未检出为 true / True for an explicit absent / not-detected status</returns>
+        public static bool IsAbsentOccurrence(string? occurrenceStatus)
+        {
+            if (string.IsNullOrWhiteSpace(occurrenceStatus))
+            {
+                return false;
+            }
+            string status = occurrenceStatus.Trim().ToUpperInvariant().Replace('-', '_');
+            return status == "ABSENT" || status == "NOT_DETECTED" || status == "NOTDETECTED";
         }
 
         /// <summary>

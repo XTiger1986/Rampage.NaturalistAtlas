@@ -927,28 +927,37 @@ namespace Rampage.NaturalistAtlas.Collection
             result.FailCount += pairs.Count - count.Insert - count.Update;
         }
 
-        /// <summary>GBIF 批映射+入库（iNat 转发条目按口径静默跳过，不计失败）/ Map and ingest a GBIF page (iNat republishes skip silently by design)</summary>
+        /// <summary>GBIF 批映射+入库（iNat 转发条目按口径静默跳过，不计失败；口径剔除按原因计数写进日志，解释 fail_count 的构成）/ Map and ingest a GBIF page (iNat republishes skip silently by design; baseline rejections are counted per reason into the log so fail_count is explainable)</summary>
         private void IngestGbifBatch(List<GbifOccurrenceDto> rows, int cityId, DateTime now, TaskRunResult result)
         {
             List<IngestPair> pairs = new List<IngestPair>();
+            Dictionary<string, int> rejectDict = new Dictionary<string, int>();
+            int inatRepublishCount = 0;
             foreach (GbifOccurrenceDto row in rows)
             {
                 if (GbifMapper.IsInatRepublish(row.DatasetKey))
                 {
+                    inatRepublishCount++;
                     continue;
                 }
-                Observation? observation = GbifMapper.MapObservation(row, cityId, now);
-                if (observation == null)
+                if (!GbifMapper.TryMapObservation(row, cityId, now, out Observation? observation, out string? rejectReason))
                 {
                     result.FailCount++;
+                    rejectDict[rejectReason!] = rejectDict.TryGetValue(rejectReason!, out int rejected) ? rejected + 1 : 1;
                     continue;
                 }
-                pairs.Add(new IngestPair { Observation = observation, Taxon = GbifMapper.MapTaxon(row, now) });
+                pairs.Add(new IngestPair { Observation = observation!, Taxon = GbifMapper.MapTaxon(row, now) });
             }
             UpsertCountDto count = IngestPairs(pairs);
             result.InsertCount += count.Insert;
             result.UpdateCount += count.Update;
             result.FailCount += pairs.Count - count.Insert - count.Update;
+            // 口径剔除不是入库故障：把构成写进日志（含静默跳过的 iNat 转发数），避免只有"失败N"无从判断
+            // Baseline rejections are not ingest faults: log what they consist of (plus the silently skipped iNat republishes)
+            if (rejectDict.Count > 0 || pairs.Count != count.Insert + count.Update)
+            {
+                LogInfo($"[GBIF] 城市{cityId} 本页{rows.Count}条：入库{count.Insert + count.Update} 跳过iNat转发{inatRepublishCount} 口径剔除{rejectDict.Values.Sum()}（{string.Join("，", rejectDict.Select(kv => kv.Key + "×" + kv.Value))}） 入库失败{pairs.Count - count.Insert - count.Update}");
+            }
         }
 
         /// <summary>
@@ -1235,7 +1244,7 @@ namespace Rampage.NaturalistAtlas.Collection
             return query;
         }
 
-        /// <summary>GBIF 查询公共参数（过滤基线 PRESENT+坐标+静图；geometry 按边界 WKT 优先，回退 bbox 矩形，并归一化环向）/ GBIF shared query params (PRESENT+coordinate+StillImage baseline; boundary WKT first, bbox rectangle fallback, ring orientation normalized)</summary>
+        /// <summary>GBIF 查询公共参数（过滤基线 PRESENT+坐标+静图；PRESENT 过滤同时放行新词汇 DETECTED、只排除缺席；geometry 按边界 WKT 优先，回退 bbox 矩形，并归一化环向）/ GBIF shared query params (PRESENT+coordinate+StillImage baseline; the PRESENT filter also passes the newer DETECTED spelling and only excludes absences; boundary WKT first, bbox rectangle fallback, ring orientation normalized)</summary>
         private Dictionary<string, object?> BuildGbifQuery(City city, string eventDate, int limit, int offset)
         {
             string geometry = GbifGeometry.NormalizeRingOrientation(

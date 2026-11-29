@@ -44,7 +44,7 @@ namespace Rampage.NaturalistAtlas.Model.Dto.External
         [JsonPropertyName("basisOfRecord")]
         public string? BasisOfRecord { get; set; }
 
-        /// <summary>存在状态（过滤基线 PRESENT）/ Occurrence status (PRESENT is the filter baseline)</summary>
+        /// <summary>存在状态（过滤基线 PRESENT；词汇已迁移为 DETECTED/NOT_DETECTED，见 GbifMapper.IsAbsentOccurrence）/ Occurrence status (PRESENT filter baseline; the vocabulary migrated to DETECTED/NOT_DETECTED, see GbifMapper.IsAbsentOccurrence)</summary>
         [JsonPropertyName("occurrenceStatus")]
         public string? OccurrenceStatus { get; set; }
 
