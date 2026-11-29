@@ -13,6 +13,9 @@ Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=DOTNET_ENVIRONMENT=Production
 # 采集器解析 iNat / GBIF 的大 JSON 响应，Workstation GC 控制常驻内存 / keep resident memory low when parsing large ETL payloads
 Environment=DOTNET_gcServer=0
+# 发版时 systemctl stop 发送 SIGTERM，进程以 143 退出；不声明的话 systemd 会把这次正常停止记成 "Failed with result 'exit-code'"
+# / A deploy-time SIGTERM exits the process with 143; without this systemd logs the clean stop as a failure
+SuccessExitStatus=143
 ExecStart=/opt/naturalist/collector/Rampage.NaturalistAtlas.Collector
 Restart=always
 RestartSec=3
