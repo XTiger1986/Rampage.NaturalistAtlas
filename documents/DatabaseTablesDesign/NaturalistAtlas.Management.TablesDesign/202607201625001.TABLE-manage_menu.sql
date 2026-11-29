@@ -1,4 +1,4 @@
-﻿DROP TABLE IF EXISTS manage_menu;
+DROP TABLE IF EXISTS manage_menu;
 CREATE TABLE manage_menu (
     id SERIAL PRIMARY KEY,
     title VARCHAR(200) NOT NULL DEFAULT '',

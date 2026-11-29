@@ -1,4 +1,4 @@
-﻿DROP TABLE IF EXISTS manage_group;
+DROP TABLE IF EXISTS manage_group;
 CREATE TABLE manage_group (
     id SERIAL PRIMARY KEY,
     name VARCHAR(50) NOT NULL,

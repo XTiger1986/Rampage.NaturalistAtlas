@@ -1,4 +1,4 @@
-﻿DROP TABLE IF EXISTS admin_permission;
+DROP TABLE IF EXISTS admin_permission;
 CREATE TABLE admin_permission (
     id SERIAL PRIMARY KEY,
     admin_id INTEGER NOT NULL,

@@ -1,4 +1,4 @@
-﻿DROP TABLE IF EXISTS manage_group_permission;
+DROP TABLE IF EXISTS manage_group_permission;
 CREATE TABLE manage_group_permission (
     id SERIAL PRIMARY KEY,
     group_id INTEGER NOT NULL,

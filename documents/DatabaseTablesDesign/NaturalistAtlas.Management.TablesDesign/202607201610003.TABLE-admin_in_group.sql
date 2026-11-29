@@ -1,4 +1,4 @@
-﻿DROP TABLE IF EXISTS admin_in_group;
+DROP TABLE IF EXISTS admin_in_group;
 CREATE TABLE admin_in_group (
     id SERIAL PRIMARY KEY,
     admin_id INTEGER NOT NULL,

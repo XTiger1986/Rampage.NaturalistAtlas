@@ -1,4 +1,4 @@
-﻿DROP TABLE IF EXISTS admin_login_log;
+DROP TABLE IF EXISTS admin_login_log;
 CREATE TABLE admin_login_log (
     id BIGSERIAL PRIMARY KEY,
     admin_id INTEGER NOT NULL,
