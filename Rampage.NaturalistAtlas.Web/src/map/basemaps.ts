@@ -54,7 +54,7 @@ const PATCH: Record<ThemeId, ThemePatch> = {
   spectrum: { background: '#f4f6f3', water: '#bfe0f1', green: '#d7ecd0', building: '#e4e7ea' }
 }
 
-function placeLabelPaint(theme: ThemeId) {
+export function placeLabelPaint(theme: ThemeId) {
   return {
     'text-color': theme === 'night' ? '#f0f8f5' : '#182e2a',
     'text-halo-color': theme === 'night' ? '#07130f' : '#fffff7',

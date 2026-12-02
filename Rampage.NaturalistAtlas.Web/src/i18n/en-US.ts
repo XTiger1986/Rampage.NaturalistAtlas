@@ -80,7 +80,7 @@ const enUS: typeof zhCN = {
     cityBounds: 'City bounds',
     globalProvider: 'Global source',
     truncated: '{total} records matched; showing the latest {n}. Zoom in or filter to see more',
-    globalHint: 'Return to the selected city to see local observations',
+    globalHint: 'Select a city marked with a dot',
     globalSource: '{source} density tiles',
     returnToCity: 'Return to {city}',
     globalDegraded: 'Global tiles are temporarily unavailable (source not responding) and have been hidden',

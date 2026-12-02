@@ -78,7 +78,7 @@ export default {
     cityBounds: '城市范围',
     globalProvider: '全球数据源',
     truncated: '当前条件下共 {total} 条，已显示最新 {n} 条，放大或加筛选查看更多',
-    globalHint: '返回已选城市可查看当地观察记录',
+    globalHint: '点击带圆点的地名切换城市',
     globalSource: '{source} 密度瓦片',
     returnToCity: '返回{city}',
     globalDegraded: '全球瓦片暂时不可用（源站无响应），已暂时隐藏全球图层',

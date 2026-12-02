@@ -380,9 +380,11 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 
 **待完善**：键盘左右切换同列表上一张/下一张；图片加载占位用方图模糊放大（LQIP）；举报成功后本地标记"已举报"避免重复。
 
-### 5.11 地点搜索与城市切换（P0，`GeoSearchBox`、`CitySelect`）
+### 5.11 地点搜索与城市切换（P0，`GeoSearchBox`、`CitySelect`、`CityLabelLayer`）
 
 **已实现**：输入防抖 300ms 调 `/geo/search`，结果分组（城市 / 省份 / 国家）显示层级与上级名称；选城市 → `city.setCity(slug)` 并 `fitBBox`；选省份/国家 → `flyTo(center)`（国家 zoom 4、省份 zoom 6）。城市切换器为可搜索下拉（英文界面显示英文名），后端未连接时旁边显示黄点提示"离线城市列表"。
+
+地图使用与下拉框相同的 `city.cities` 绘制带圆点的地名。标注跟随界面语言，按地图缩放与碰撞避让自动取舍，并优先显示及高亮当前城市。鼠标点击或触摸直接调用 `city.setCity(slug)`，更新城市范围、观察记录和 URL。再次点选当前城市会重新定位。城市标注随底图和主题样式恢复，后端不可用时显示内置城市。
 
 **待完善**：键盘上下选择与回车确认；最近搜索（localStorage 5 条）；搜索无结果时提示"暂未收录，欢迎反馈"；城市多于 30 个后下拉按国家分组（naive `NSelect` 的 `type: 'group'` 选项）。
 

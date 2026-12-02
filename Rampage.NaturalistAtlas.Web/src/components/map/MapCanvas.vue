@@ -8,7 +8,7 @@
  * - 城市级点位数据（vue-query 缓存）→ 灌入照片卡层与热力层。 / - city-level point data (vue-query cache) → fed into the photo-card and heatmap layers.
  *
  * 图层栈（自下而上，注册顺序即叠放顺序）： / Layer stack (bottom-up; registration order is stacking order):
- *   底图 → 城市遮罩/边框 → 全球密度瓦片 → 本地热力 → 照片卡（HTML Marker，始终最上） /   basemap → city mask/bounds → global density tiles → local heatmap → photo cards (HTML markers, always on top)
+ *   底图 → 城市遮罩/边框 → 全球密度瓦片 → 本地热力 → 可点选城市 → 照片卡 /   basemap → city mask/bounds → global density tiles → local heatmap → selectable cities → photo cards
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -18,6 +18,7 @@ import { ObservationCardLayer } from '@/map/layers/ObservationCardLayer'
 import { HeatmapLayer } from '@/map/layers/HeatmapLayer'
 import { GlobalTileLayer } from '@/map/layers/GlobalTileLayer'
 import { CityBoundsLayer } from '@/map/layers/CityBoundsLayer'
+import { CityLabelLayer } from '@/map/layers/CityLabelLayer'
 import { useThemeStore } from '@/stores/theme'
 import { useMapViewStore } from '@/stores/mapView'
 import { useCityStore } from '@/stores/city'
@@ -42,6 +43,13 @@ const globalLayer = new GlobalTileLayer(
   (degraded) => (mapView.globalDegraded = degraded)
 )
 const heatLayer = new HeatmapLayer()
+const cityLabelLayer = new CityLabelLayer((slug) => {
+  if (slug === city.current.slug) {
+    mapEngine.fitBBox(city.current.bbox)
+  } else {
+    city.setCity(slug)
+  }
+})
 const cardLayer = new ObservationCardLayer({ onOpen: (id) => ui.openObservation(id) })
 
 // 城市级点位（筛选变化自动重新请求；切回已看过的组合命中缓存） / City-level points (auto-refetch on filter change; revisited combos hit the cache)
@@ -64,6 +72,7 @@ onMounted(() => {
   mapEngine.addLayer(boundsLayer)
   mapEngine.addLayer(globalLayer)
   mapEngine.addLayer(heatLayer)
+  mapEngine.addLayer(cityLabelLayer)
   mapEngine.addLayer(cardLayer)
 
   boundsLayer.setBBox(city.current.bbox)
@@ -98,6 +107,11 @@ watch(() => mapView.basemap, (b) => mapEngine.setBasemap(b))
 watch(() => mapView.mode, (m) => mapEngine.setMode(m))
 watch(locale, (value) => mapEngine.setLocale(value as AppLocale))
 watch(() => mapView.globalProvider, (p) => globalLayer.setProvider(p), { immediate: true })
+watch(
+  [() => city.cities, () => city.current.slug, locale],
+  ([cities, selected, language]) => cityLabelLayer.setCities(cities, selected, language as AppLocale),
+  { immediate: true }
+)
 
 // 城市切换：飞行定位 + 更新范围框与全球视角判定 / City switch: fly-to + refresh the bbox and global-view detection
 watch(
