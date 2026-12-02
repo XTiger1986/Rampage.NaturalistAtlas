@@ -19,6 +19,13 @@ import { themePatch } from './basemaps'
 /** 视图模式 / View mode */
 export type ViewMode = '2d' | '2.5d' | '3d'
 
+export const GLOBE_PITCH_ZOOM = 6
+
+export function pitchForMode(mode: ViewMode, zoom: number): number {
+  if (mode === '2.5d') return 55
+  return mode === '3d' && zoom >= GLOBE_PITCH_ZOOM ? 60 : 0
+}
+
 /** 自有图层/数据源 id（统一 atlas- 前缀，避免与底图冲突） / Owned layer/source ids (uniform atlas- prefix to avoid clashing with basemaps) */
 export const DEM_SOURCE = 'atlas-dem'
 const HILLSHADE_SOURCE = 'atlas-hillshade-dem'
@@ -145,11 +152,9 @@ function setVisible(map: MlMap, layerId: string, visible: boolean): void {
  * @param map 地图实例（样式须已加载） / map instance (the style must be loaded)
  * @param mode 目标模式 / target mode
  * @param theme 当前主题（天空色、阴影色） / current theme (sky and hillshade colors)
- * @param animate 是否动画过渡（样式重载后的恢复调用传 false） / whether to animate (pass false for the restore call after a style reload)
  */
-export function applyViewMode(map: MlMap, mode: ViewMode, theme: ThemeId, animate = true): void {
+export function applyViewMode(map: MlMap, mode: ViewMode, theme: ThemeId): void {
   ensureTerrainAssets(map, theme)
-  const duration = animate ? 1200 : 0
 
   if (mode === '2d') {
     map.setTerrain(null)
@@ -158,9 +163,6 @@ export function applyViewMode(map: MlMap, mode: ViewMode, theme: ThemeId, animat
     setVisible(map, BUILDING_LAYER, false)
     map.dragRotate.disable()
     map.touchZoomRotate.disableRotation()
-    map.easeTo({ pitch: 0, bearing: 0, duration })
-    // 动画结束后锁定倾角，防止键盘/手势再次倾斜 / Lock pitch once the animation ends so keyboard/gestures cannot tilt again
-    map.once('moveend', () => map.setMaxPitch(0))
     return
   }
 
@@ -173,7 +175,6 @@ export function applyViewMode(map: MlMap, mode: ViewMode, theme: ThemeId, animat
     map.setTerrain(null)
     map.setProjection({ type: 'mercator' })
     setVisible(map, HILLSHADE_LAYER, false)
-    map.easeTo({ pitch: 55, duration })
     return
   }
 
@@ -182,5 +183,4 @@ export function applyViewMode(map: MlMap, mode: ViewMode, theme: ThemeId, animat
   map.setTerrain({ source: DEM_SOURCE, exaggeration: TERRAIN_EXAGGERATION })
   map.setSky(skyOf(theme))
   setVisible(map, HILLSHADE_LAYER, true)
-  map.easeTo({ pitch: map.getZoom() >= 6 ? 60 : 0, duration })
 }

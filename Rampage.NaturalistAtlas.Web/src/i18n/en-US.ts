@@ -68,7 +68,8 @@ const enUS: typeof zhCN = {
     mode25d: '2.5D',
     mode3d: '3D',
     mode2dTip: 'Flat map',
-    mode25dTip: 'Tilted view + buildings',
+    mode25dTip: 'Tilted view',
+    mode25dBuildingTip: 'Tilted view with buildings',
     mode3dTip: 'Terrain + globe',
     layers: 'Layers',
     basemap: 'Basemap',
@@ -79,13 +80,15 @@ const enUS: typeof zhCN = {
     cityBounds: 'City bounds',
     globalProvider: 'Global source',
     truncated: '{total} records matched; showing the latest {n}. Zoom in or filter to see more',
-    globalHint: 'Switched to global view (official density tiles)',
-    globalBar: 'Global view · tiles from iNaturalist / GBIF · click to return to {city}',
+    globalHint: 'Return to the selected city to see local observations',
+    globalSource: '{source} density tiles',
+    returnToCity: 'Return to {city}',
     globalDegraded: 'Global tiles are temporarily unavailable (source not responding) and have been hidden',
     obscured: 'Location obscured for protection'
   },
   basemap: {
-    ofm: 'OpenFreeMap vector',
+    offline: 'Offline vector',
+    openfreemap: 'OpenFreeMap streets and buildings',
     tianditu: 'Tianditu',
     imagery: 'Satellite'
   },

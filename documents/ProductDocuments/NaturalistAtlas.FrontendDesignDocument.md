@@ -88,7 +88,8 @@ npm run build               # vue-tsc -b && vite build
 
 | id | 服务 | 类型 | key | 坐标系 | 用途 |
 |---|---|---|---|---|---|
-| `ofm` | **OpenFreeMap**（OpenMapTiles schema） | 矢量 | 无需、无限额 | WGS-84 / Web 墨卡托 | **默认**。三主题各用一套官方样式：journal→`positron`、night→`dark`、spectrum→`liberty`，再用 `transformStyle` 打主题补丁；自带 `building` 图层供 2.5D/3D 挤出 |
+| `offline` | **Natural Earth** | 矢量 GeoJSON | 无需 | WGS-84 | **默认**，包含陆地、湖泊和城市注记，随前端发布 |
+| `openfreemap` | **OpenFreeMap**（OpenMapTiles schema） | 矢量 | 无需 | WGS-84 / Web 墨卡托 | 在线街道和建筑详情。主题样式依次使用 `positron`、`dark`、`liberty`，`building` 图层用于建筑挤出 |
 | `tianditu` | **天地图**（国家地理信息公共服务平台） | 栅格 WMTS（`vec_w` + `cva_w`） | 免费申请 | CGCS2000 ≈ WGS-84 | 面向中国大陆公众上线的合规底图（带审图号）；配置 `VITE_TIANDITU_KEY` 后出现 |
 | `imagery` | **Esri World Imagery** | 栅格影像 | 无需 | Web 墨卡托 | 卫星影像；必须保留署名 |
 | DEM | **AWS Terrain Tiles**（Terrarium 编码） | raster-dem | 无需 | Web 墨卡托 | 3D 地形与山体阴影 |
@@ -97,6 +98,10 @@ npm run build               # vue-tsc -b && vite build
 | 物种分布 | **iNaturalist v1** `api.inaturalist.org/v1/taxon_ranges/{id}/{z}/{x}/{y}.png` | 栅格叠加 | 无需 | Web 墨卡托 | 物种详情页全球分布范围（使用源站 taxon id） |
 
 > 备选（未接入，按需评估）：MapTiler / Stadia（免费额度需 key，样式更丰富）、Protomaps（自托管 PMTiles，零外部依赖）。
+
+离线底图采用 Natural Earth v5.1.2 的 1∶5000 万陆地和湖泊、1∶1000 万居民点，仅保留几何、名称、优先级与显示缩放级别。Vite 将数据生成为带内容哈希的 `/assets/` 文件，生产环境以 gzip 传输，并允许浏览器缓存一年。MapLibre 使用设备字体绘制注记，无需请求外部字形。站点入口、观察记录、全球密度瓦片和 3D 高程仍依赖各自的服务。[Natural Earth 数据源](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) · [公有领域使用条款](https://www.naturalearthdata.com/about/terms-of-use/)
+
+两种矢量底图的城市注记优先使用当前界面语言，按主题配置高对比文字与描边。旧版 `na.basemap=ofm` 使用新的默认底图，用户可在图层菜单中选择在线 OpenFreeMap。
 
 ### 2.2 选型原则与合规
 
@@ -193,15 +198,15 @@ npm run build               # vue-tsc -b && vite build
 
 | 方法 | 说明 |
 |---|---|
-| `init({ container, center, zoom, theme, basemap, mode })` | 创建地图、导航/比例尺/署名控件 |
-| `setTheme(theme)` / `setBasemap(id)` | 重新 `setStyle(style, { diff: false, transformStyle })`；矢量底图在 `transformStyle` 中打主题补丁 |
+| `init({ container, center, zoom, bbox, locale, theme, basemap, mode })` | 创建地图和控件，投影初始化后用城市 bbox 设置首屏相机 |
+| `setTheme(theme)` / `setBasemap(id)` / `setLocale(locale)` | 更新底图样式和矢量注记 |
 | `setMode(mode)` | 调用 `applyViewMode`（§4.2） |
 | `addLayer(layer)` / `removeLayer(id)` | 注册实现 `AtlasLayer { id, mount(map), unmount(map), setTheme?(theme) }` 的图层 |
 | `onReady(cb)` | 首次样式加载完成回调 |
 | `fitBBox(bbox, animate?)` / `flyTo(center, zoom)` / `getBBox()` | 相机控制 |
 | `destroy()` | 卸载全部图层并销毁地图 |
 
-**样式重载恢复**：换主题/底图会整体替换样式，自有 source/layer 全部丢失。引擎在每次 `style.load` 后依次：重新 `applyViewMode(mode, animate=false)` → 按注册顺序对每个图层 `mount(map)` 与 `setTheme(theme)`。因此**图层类必须保证 `mount` 幂等**且把状态（数据、可见性、筛选）保存在自身字段里。
+样式重载时，`transformStyle` 先设置投影，`style.load` 再恢复视图配置和相机倾角，并按注册顺序挂载自有图层。首次加载时，引擎使用实际画布尺寸适配城市范围。图层的 `mount` 保持幂等，图层实例保存数据、可见性和筛选状态。
 
 ### 4.2 视图模式状态机（`map/viewModes.ts`）
 
@@ -211,9 +216,9 @@ npm run build               # vue-tsc -b && vite build
 | `2.5d` | mercator | 55° | 关 | 关 | 开（zoom ≥ 13 淡入） | 关 | 允许 |
 | `3d` | globe | zoom ≥ 6 时 60°，否则 0 | 开（夸张 ×1.4） | 开 | 开 | 开（按主题） | 允许 |
 
-- 任意两态之间可直接切换（全连通），相机 `easeTo` 1200ms；样式重载后的恢复调用 `animate=false`。
+- 模式切换的相机过渡为 1200 ms，样式重载时即时恢复。3D 缩放至 6 以下时，相机在移动结束后回到 0°，避免城市尺度的倾角把地球仪推到视窗下方。
 - `3d` 的 globe 投影在高缩放时自动过渡为墨卡托观感，所以"地球仪 → 城市地形"是连续的，不另设"地球仪"模式。
-- 建筑挤出依赖 OpenMapTiles `building` 图层，**栅格底图（天地图/影像）下 2.5D 只有倾斜无建筑**，`ViewModeSwitch` 需提示。
+- 选用 OpenFreeMap 时，2.5D 和 3D 可使用 OpenMapTiles `building` 图层绘制建筑挤出。`ViewModeSwitch` 随底图更新提示。
 - 自有面/栅格图层插在第一个 symbol 图层之下（`firstSymbolLayerId`），保证地名注记在最上。
 - 模式持久化在 `mapView.mode`（`localStorage['na.viewMode']`），首次访问默认 `2d`；低端移动设备（`navigator.hardwareConcurrency <= 4`）切到 3D 时建议提示耗电（待开发）。
 
@@ -298,11 +303,12 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 
 **已实现**：`zoom < min(GLOBAL_ZOOM(8), 城市完整显示级别 − 1.5)` 或视野中心离开当前城市 bbox 时进入全球视角（相对阈值保证北京、重庆这类大城市完整显示时——级别本身就 < 8——仍是城市视角）——显示 iNat v1 热力（或 GBIF v2 密度）瓦片，同时隐藏本地照片卡/热力；回到城市内自动切回。筛选（类群 → `iconic_taxa`、月份 → `month`、鉴定级别 → `quality_grade`）同步为瓦片 URL 参数；GBIF 按主题选配色。
 
+全球视角下，探索侧栏显示「全球视角」并暂停城市观察列表查询。地图提示条显示当前瓦片来源及返回已选城市的入口，关闭密度瓦片或源站降级时仍可返回城市。
+
 **待完善**：
 
 1. **渐变衔接**：进入/退出全球视角时对 `raster-opacity` 做 400ms 过渡（`raster-opacity-transition`），本地 Marker 同步淡出。
-2. **全球视角提示条**：MapHud 显示"全球视角 · 数据来自 iNaturalist/GBIF 官方瓦片 · 点击回到 {城市}"。
-3. **源站异常降级**：瓦片 `error` 事件累计 > 5 次时隐藏全球层并提示，避免满屏破图。
+2. **源站异常降级**：瓦片 `error` 事件累计 > 5 次时隐藏全球层并提示，避免满屏破图。
 
 ### 5.4 时间滑块 ·「城市苏醒」（P1，`TimeSlider`）
 

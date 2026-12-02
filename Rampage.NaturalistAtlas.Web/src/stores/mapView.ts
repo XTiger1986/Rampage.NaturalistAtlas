@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import type { BBox } from '@/api/types'
-import type { BasemapId } from '@/map/basemaps'
+import { BASEMAPS, DEFAULT_BASEMAP, type BasemapId } from '@/map/basemaps'
 import type { ViewMode } from '@/map/viewModes'
 import type { GlobalProvider } from '@/map/layers/GlobalTileLayer'
 
@@ -32,7 +32,12 @@ export const useMapViewStore = defineStore('mapView', () => {
   /** 视图模式（持久化） / View mode (persisted) */
   const mode = useLocalStorage<ViewMode>('na.viewMode', '2d')
   /** 底图（持久化） / Basemap (persisted) */
-  const basemap = useLocalStorage<BasemapId>('na.basemap', 'ofm')
+  const basemap = useLocalStorage<BasemapId>('na.basemap', DEFAULT_BASEMAP, {
+    serializer: {
+      read: (saved) => BASEMAPS.find((id) => id === saved) ?? DEFAULT_BASEMAP,
+      write: (id) => id
+    }
+  })
   /** 全球数据源（持久化） / Global data provider (persisted) */
   const globalProvider = useLocalStorage<GlobalProvider>('na.globalProvider', 'inat')
   /** 叠加图层开关（持久化） / Overlay layer toggles (persisted) */

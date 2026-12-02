@@ -89,7 +89,8 @@ src/
 
 | 底图 | 说明 |
 |---|---|
-| OpenFreeMap（默认） | 免费开源矢量底图，无需 key；三主题分别用 positron / dark / liberty 并打主题补丁 |
+| 离线矢量（默认） | 随前端发布的 Natural Earth 陆地、湖泊和双语城市注记，生产环境的浏览器缓存有效期为一年 |
+| OpenFreeMap | 在线街道与建筑细节，支持建筑挤出。三主题使用 positron、dark、liberty 样式 |
 | 天地图 | 配置 `VITE_TIANDITU_KEY` 后出现；中国大陆公开上线须使用并补审图号 |
 | Esri 卫星影像 | 无需 key，保留署名 |
 | AWS Terrain Tiles | 3D 地形（Terrarium 编码） |

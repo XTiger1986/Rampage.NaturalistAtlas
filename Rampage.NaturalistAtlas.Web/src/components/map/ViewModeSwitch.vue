@@ -34,7 +34,7 @@ const modes: { id: ViewMode; label: string; tip: string }[] = [
           {{ t(m.label) }}
         </button>
       </template>
-      {{ t(m.tip) }}
+      {{ t(m.id === '2.5d' && mapView.basemap === 'openfreemap' ? 'map.mode25dBuildingTip' : m.tip) }}
     </NTooltip>
   </div>
 </template>

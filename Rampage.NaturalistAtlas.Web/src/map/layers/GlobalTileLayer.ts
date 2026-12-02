@@ -263,7 +263,7 @@ export class GlobalTileLayer implements AtlasLayer {
       return
     }
     const zoom = map.getZoom()
-    const c = map.getCenter()
+    const c = map.getCenter().wrap()
     const b = this.cityBBox
     const outside = b ? c.lng < b[0] || c.lng > b[2] || c.lat < b[1] || c.lat > b[3] : true
     // 阈值取 min(GLOBAL_ZOOM, 城市完整显示级别 − 偏移)，保证城市默认视野始终是城市视角； / Threshold = min(GLOBAL_ZOOM, city full-display zoom − offset), so the default city view always stays in city view;

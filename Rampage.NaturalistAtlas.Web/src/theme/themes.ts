@@ -6,8 +6,8 @@
  *    / 1. CSS design tokens: CSS variables under [data-theme="xxx"] in tokens.css (colors, fonts, radii, shadows, glass effects);
  * 2. Naive UI 主题：naiveTheme.ts 中的 themeOverrides（组件库内部颜色与圆角）；
  *    / 2. Naive UI theme: themeOverrides in naiveTheme.ts (component-internal colors and radii);
- * 3. 底图样式：map/basemaps.ts 中按主题选择 OpenFreeMap 基础样式 + 样式补丁（背景/水体/绿地色）。
- *    / 3. Basemap style: per-theme OpenFreeMap base style + patches in map/basemaps.ts (background/water/green colors).
+ * 3. 底图样式：map/basemaps.ts 按主题绘制离线矢量底图，并调整在线底图配色。
+ *    / 3. Basemap style: map/basemaps.ts applies the theme to offline and online basemaps.
  */
 
 /** 主题标识 / Theme id */

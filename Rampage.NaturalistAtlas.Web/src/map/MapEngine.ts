@@ -15,10 +15,11 @@ import maplibregl from 'maplibre-gl'
 import type { Map as MlMap, StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { ThemeId } from '@/theme/themes'
+import type { AppLocale } from '@/i18n'
 import type { BBox, LngLat } from '@/api/types'
-import { isVectorBasemap, patchVectorStyle, resolveBasemapStyle } from './basemaps'
+import { DEFAULT_BASEMAP, patchVectorStyle, resolveBasemapStyle } from './basemaps'
 import type { BasemapId } from './basemaps'
-import { applyViewMode } from './viewModes'
+import { applyViewMode, GLOBE_PITCH_ZOOM, pitchForMode } from './viewModes'
 import type { ViewMode } from './viewModes'
 
 /** 自有图层接口 / Owned layer interface */
@@ -38,6 +39,8 @@ export interface EngineInitOptions {
   container: HTMLElement
   center: LngLat
   zoom: number
+  bbox: BBox
+  locale: AppLocale
   theme: ThemeId
   basemap: BasemapId
   mode: ViewMode
@@ -52,7 +55,9 @@ class MapEngine {
   /** 当前主题 / Current theme */
   private theme: ThemeId = 'night'
   /** 当前底图 / Current basemap */
-  private basemap: BasemapId = 'ofm'
+  private basemap: BasemapId = DEFAULT_BASEMAP
+  private locale: AppLocale = 'zh-CN'
+  private initialBBox: BBox | null = null
   /** 当前视图模式 / Current view mode */
   private mode: ViewMode = '2d'
   /** 已注册的自有图层（按注册顺序 mount，即图层栈自下而上顺序） / Registered owned layers (mounted in registration order, i.e. bottom-up layer-stack order) */
@@ -73,6 +78,8 @@ class MapEngine {
     this.theme = opts.theme
     this.basemap = opts.basemap
     this.mode = opts.mode
+    this.locale = opts.locale
+    this.initialBBox = opts.bbox
 
     const map = new maplibregl.Map({
       container: opts.container,
@@ -92,10 +99,28 @@ class MapEngine {
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 110 }), 'bottom-left')
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
 
+    map.on('moveend', () => {
+      if (this.mode === '2d' && map.getPitch() === 0 && map.getMaxPitch() > 0) {
+        map.setMaxPitch(0)
+      }
+      // A tilt left over from the city scale shifts the globe below the viewport.
+      if (this.mode === '3d' && map.getZoom() < GLOBE_PITCH_ZOOM && map.getPitch() !== 0) {
+        map.jumpTo({ pitch: 0 })
+      }
+    })
+
     // 每次样式加载完成：恢复视图模式 → 重新挂载自有图层 → 通知就绪 / On every style load: restore view mode → remount owned layers → notify readiness
     map.on('style.load', () => {
       this.styleReady = true
-      applyViewMode(map, this.mode, this.theme, false)
+      applyViewMode(map, this.mode, this.theme)
+      if (this.initialBBox) {
+        const bbox = this.initialBBox
+        this.initialBBox = null
+        map.resize()
+        this.fitBBox(bbox, false)
+      } else {
+        this.applyModePitch(false)
+      }
       for (const layer of this.layers.values()) {
         layer.mount(map)
       }
@@ -119,13 +144,15 @@ class MapEngine {
       return
     }
     this.styleReady = false
-    const style = resolveBasemapStyle(this.basemap, this.theme)
+    const style = resolveBasemapStyle(this.basemap, this.theme, this.locale)
     const theme = this.theme
-    const vector = isVectorBasemap(this.basemap)
+    const locale = this.locale
     map.setStyle(style, {
       diff: false,
-      // 矢量底图在样式应用前打主题补丁（背景/水体/绿地色） / Vector basemaps get the theme patch (background/water/green colors) before the style is applied
-      transformStyle: vector ? (_prev, next) => patchVectorStyle(next, theme) : undefined
+      transformStyle: (_prev, next) => ({
+        ...(typeof style === 'string' ? patchVectorStyle(next, theme, locale) : next),
+        projection: { type: this.mode === '3d' ? 'globe' : 'mercator' }
+      })
     })
   }
 
@@ -150,12 +177,30 @@ class MapEngine {
     this.loadStyle()
   }
 
+  setLocale(locale: AppLocale): void {
+    if (locale === this.locale) return
+    this.locale = locale
+    if (this.basemap === 'offline' || this.basemap === 'openfreemap') this.loadStyle()
+  }
+
   /** 切换视图模式（带动画） / Switch view mode (animated) */
   setMode(mode: ViewMode): void {
+    this.map?.stop()
     this.mode = mode
     if (this.map && this.styleReady) {
-      applyViewMode(this.map, mode, this.theme, true)
+      applyViewMode(this.map, mode, this.theme)
+      this.applyModePitch(true)
     }
+  }
+
+  private applyModePitch(animate: boolean): void {
+    const map = this.map
+    if (!map) return
+    map.easeTo({
+      pitch: pitchForMode(this.mode, map.getZoom()),
+      bearing: this.mode === '2d' ? 0 : map.getBearing(),
+      duration: animate ? 1200 : 0
+    })
   }
 
   /** 注册自有图层（样式已就绪则立即挂载） / Register an owned layer (mounted immediately if the style is ready) */
@@ -187,20 +232,38 @@ class MapEngine {
 
   /** 视野适配到 bbox（城市定位） / Fit the viewport to a bbox (city locator) */
   fitBBox(bbox: BBox, animate = true): void {
-    this.map?.fitBounds(
+    const map = this.map
+    if (!map) return
+    if (this.initialBBox) {
+      this.initialBBox = bbox
+      return
+    }
+    const camera = map.cameraForBounds(
       [
         [bbox[0], bbox[1]],
         [bbox[2], bbox[3]]
       ],
-      // essential:false —— 尊重 prefers-reduced-motion（设计文档 §7.3：减动效偏好时相机瞬移）
-      // essential:false respects prefers-reduced-motion (design doc §7.3: instant camera under reduced motion)
-      { padding: 48, duration: animate ? 1600 : 0, essential: false }
+      { padding: 48 }
     )
+    if (!camera) return
+    const pitch = pitchForMode(this.mode, camera.zoom ?? map.getZoom())
+    if (animate) {
+      map.flyTo({ ...camera, pitch, duration: 1600, essential: false })
+    } else {
+      map.jumpTo({ ...camera, pitch })
+    }
   }
 
   /** 飞行到指定点（国家/省份定位、观察点定位） / Fly to a point (country/province locator, observation locator) */
   flyTo(center: LngLat, zoom?: number): void {
-    this.map?.flyTo({ center, zoom: zoom ?? this.map.getZoom(), speed: 1.4, curve: 1.5, essential: false })
+    const map = this.map
+    if (!map) return
+    const targetZoom = zoom ?? map.getZoom()
+    map.flyTo({
+      center, zoom: targetZoom,
+      pitch: this.mode === '3d' && targetZoom < GLOBE_PITCH_ZOOM ? 0 : map.getPitch(),
+      speed: 1.4, curve: 1.5, essential: false
+    })
   }
 
   /** 当前视野 bbox / Current viewport bbox */
@@ -219,6 +282,7 @@ class MapEngine {
     }
     this.map = null
     this.styleReady = false
+    this.initialBBox = null
   }
 }
 

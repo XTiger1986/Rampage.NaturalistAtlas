@@ -5,34 +5,29 @@
  *
  * | id       | 服务                         | 类型     | key       | 说明 | / | id | service | type | key | notes |
  * |----------|------------------------------|----------|-----------|------|
- * | ofm      | OpenFreeMap（OpenMapTiles）  | 矢量     | 无需      | 默认；三套主题各用一套基础样式 + 补丁；自带 building 图层供 2.5D 挤出 | / | ofm | OpenFreeMap (OpenMapTiles) | vector | none | default; one base style per theme plus patches; ships a building layer for 2.5D extrusion |
+ * | offline  | Natural Earth                | 矢量     | 无需      | 默认；随前端发布的陆地、湖泊与城市注记 |
+ * | openfreemap | OpenFreeMap（OpenMapTiles） | 矢量     | 无需      | 在线街道与建筑细节；自带 building 图层供 2.5D 挤出 |
  * | tianditu | 天地图（国家地理信息公共服务）| 栅格     | 免费申请  | CGCS2000≈WGS-84，带审图号，国内公开上线推荐；配置 VITE_TIANDITU_KEY 后出现 | / | tianditu | national geospatial public service of China | raster | free key | CGCS2000≈WGS-84 with an approved map number, recommended for public launch in mainland China; appears once VITE_TIANDITU_KEY is configured |
  * | imagery  | Esri World Imagery           | 栅格影像 | 无需      | 卫星影像；须保留署名 | / | imagery | Esri World Imagery | raster imagery | none | satellite imagery; attribution must be kept |
  *
  * 合规提示：面向中国大陆公众公开发布的地图须使用带审图号的底图（如天地图），OpenFreeMap 适合开发与海外访问。 / Compliance note: maps published to the public in mainland China must use basemaps with an approved map number (e.g. Tianditu); OpenFreeMap suits development and overseas access.
  */
 import type { StyleSpecification, LayerSpecification } from 'maplibre-gl'
+import type { AppLocale } from '@/i18n'
 import type { ThemeId } from '@/theme/themes'
+import physicalUrl from './data/world-physical.json?url'
+import citiesUrl from './data/world-cities.json?url'
 
 /** 底图标识 / Basemap identifier */
-export type BasemapId = 'ofm' | 'tianditu' | 'imagery'
-
-/** 底图元数据 / Basemap metadata */
-export interface BasemapMeta {
-  id: BasemapId
-  /** 是否为矢量底图（矢量底图支持主题补丁与建筑挤出） / Whether it is a vector basemap (vector basemaps support theme patches and building extrusion) */
-  vector: boolean
-}
+export type BasemapId = 'offline' | 'openfreemap' | 'tianditu' | 'imagery'
+export const DEFAULT_BASEMAP: BasemapId = 'offline'
 
 /** 天地图 key（未配置则不注册天地图） / Tianditu API key (Tianditu is not registered when unset) */
 const TIANDITU_KEY = import.meta.env.VITE_TIANDITU_KEY?.trim() ?? ''
 
 /** 可用底图列表（按配置动态裁剪） / Available basemaps (trimmed dynamically by configuration) */
-export const BASEMAPS: BasemapMeta[] = [
-  { id: 'ofm', vector: true },
-  ...(TIANDITU_KEY ? [{ id: 'tianditu' as const, vector: false }] : []),
-  { id: 'imagery', vector: false }
-]
+export const BASEMAPS: BasemapId[] = [DEFAULT_BASEMAP, 'openfreemap', 'imagery']
+if (TIANDITU_KEY) BASEMAPS.splice(2, 0, 'tianditu')
 
 /** OpenFreeMap 各主题基础样式 / OpenFreeMap base style per theme */
 const OFM_STYLE: Record<ThemeId, string> = {
@@ -57,6 +52,56 @@ const PATCH: Record<ThemeId, ThemePatch> = {
   night: { background: '#0b1512', water: '#08222a', green: '#0f2219', building: '#1a2c27' },
   // 光谱：清爽浅灰陆地、明亮水体、嫩绿 / spectrum: airy light-gray land, bright water, tender green
   spectrum: { background: '#f4f6f3', water: '#bfe0f1', green: '#d7ecd0', building: '#e4e7ea' }
+}
+
+function placeLabelPaint(theme: ThemeId) {
+  return {
+    'text-color': theme === 'night' ? '#f0f8f5' : '#182e2a',
+    'text-halo-color': theme === 'night' ? '#07130f' : '#fffff7',
+    'text-halo-width': 1.6,
+    'text-halo-blur': 0.25,
+    'text-opacity': 1
+  }
+}
+
+function offlineStyle(theme: ThemeId, locale: AppLocale): StyleSpecification {
+  const p = PATCH[theme]
+  return {
+    version: 8,
+    sources: {
+      'natural-earth-physical': {
+        type: 'geojson', data: physicalUrl, maxzoom: 9,
+        attribution: '<a href="https://www.naturalearthdata.com/">Natural Earth</a>'
+      },
+      'natural-earth-cities': { type: 'geojson', data: citiesUrl, maxzoom: 10 }
+    },
+    layers: [
+      { id: 'offline-ocean', type: 'background', paint: { 'background-color': p.water } },
+      {
+        id: 'offline-land', type: 'fill', source: 'natural-earth-physical',
+        filter: ['==', ['get', 'kind'], 'land'],
+        paint: { 'fill-color': theme === 'night' ? '#20372e' : p.background }
+      },
+      {
+        id: 'offline-lakes', type: 'fill', source: 'natural-earth-physical',
+        filter: ['==', ['get', 'kind'], 'lake'],
+        paint: { 'fill-color': p.water }
+      },
+      {
+        id: 'offline-city-labels', type: 'symbol', source: 'natural-earth-cities',
+        filter: ['<=', ['get', 'minZoom'], ['zoom']],
+        layout: {
+          'symbol-sort-key': ['get', 'rank'],
+          'text-field': ['get', locale === 'zh-CN' ? 'zh' : 'en'],
+          // Without a glyph URL, MapLibre renders with the device font.
+          'text-font': ['sans-serif'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 1, 12, 7, 15, 11, 17],
+          'text-padding': 5
+        },
+        paint: placeLabelPaint(theme)
+      }
+    ]
+  }
 }
 
 /** 取主题补丁色（建筑挤出等图层也会用到） / Get the theme patch colors (also used by building extrusion and friends) */
@@ -110,7 +155,7 @@ function rasterStyle(theme: ThemeId, sources: Record<string, { tiles: string[]; 
  * @param id 底图 / the basemap
  * @param theme 主题（决定 OpenFreeMap 基础样式与栅格调色） / the theme (decides the OpenFreeMap base style and raster grading)
  */
-export function resolveBasemapStyle(id: BasemapId, theme: ThemeId): string | StyleSpecification {
+export function resolveBasemapStyle(id: BasemapId, theme: ThemeId, locale: AppLocale): string | StyleSpecification {
   switch (id) {
     case 'tianditu':
       return rasterStyle(theme, {
@@ -126,9 +171,11 @@ export function resolveBasemapStyle(id: BasemapId, theme: ThemeId): string | Sty
           maxzoom: 19
         }
       })
-    case 'ofm':
-    default:
+    case 'openfreemap':
       return OFM_STYLE[theme]
+    case 'offline':
+    default:
+      return offlineStyle(theme, locale)
   }
 }
 
@@ -136,9 +183,22 @@ export function resolveBasemapStyle(id: BasemapId, theme: ThemeId): string | Sty
  * 矢量样式主题补丁（作为 setStyle 的 transformStyle 使用，在样式应用前改写） / Theme patch for vector styles (used as setStyle transformStyle; rewrites before the style is applied)
  * 按图层类型 + source-layer 识别背景、水体、绿地，改写其颜色，其余图层保持基础样式。 / Detects background, water and green areas by layer type + source-layer and rewrites their colors; other layers keep the base style.
  */
-export function patchVectorStyle(style: StyleSpecification, theme: ThemeId): StyleSpecification {
+export function patchVectorStyle(style: StyleSpecification, theme: ThemeId, locale: AppLocale): StyleSpecification {
   const p = PATCH[theme]
   const layers = style.layers.map((layer) => {
+    if (layer.type === 'symbol' && layer['source-layer'] === 'place' && layer.layout?.['text-field']) {
+      const fields = locale === 'zh-CN' ? ['name:zh', 'name_zh', 'name', 'name_en'] : ['name:en', 'name_en', 'name:latin', 'name']
+      return {
+        ...layer,
+        layout: {
+          ...layer.layout,
+          'text-field': ['coalesce', ...fields.map((field): ['get', string] => ['get', field])],
+          'text-transform': 'none',
+          'text-size': Math.max(13, typeof layer.layout['text-size'] === 'number' ? layer.layout['text-size'] : 13)
+        },
+        paint: { ...layer.paint, ...placeLabelPaint(theme) }
+      } satisfies LayerSpecification
+    }
     const l = { ...layer } as LayerSpecification & { 'source-layer'?: string; paint?: Record<string, unknown> }
     const srcLayer = l['source-layer']
     if (l.type === 'background') {
@@ -151,9 +211,4 @@ export function patchVectorStyle(style: StyleSpecification, theme: ThemeId): Sty
     return l as LayerSpecification
   })
   return { ...style, layers }
-}
-
-/** 底图是否为矢量（OpenMapTiles schema） / Whether the basemap is vector (OpenMapTiles schema) */
-export function isVectorBasemap(id: BasemapId): boolean {
-  return BASEMAPS.find((b) => b.id === id)?.vector ?? false
 }

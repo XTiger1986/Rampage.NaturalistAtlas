@@ -16,7 +16,7 @@ import ViewModeSwitch from './ViewModeSwitch.vue'
 import LayerSwitcher from './LayerSwitcher.vue'
 import TimeSlider from './TimeSlider.vue'
 import { useResponsive } from '@/composables/useResponsive'
-import { formatNumber } from '@/utils/format'
+import { cityName, formatNumber } from '@/utils/format'
 import { useUiStore } from '@/stores/ui'
 import { useMapViewStore } from '@/stores/mapView'
 import { useFilterStore } from '@/stores/filter'
@@ -58,18 +58,20 @@ const leftOffset = computed(() => (isDesktop.value && ui.panelOpen ? 'calc(var(-
     <div class="mt-2 flex flex-col items-center gap-2">
       <Transition name="panel">
         <button
-          v-if="mapView.inGlobalView && mapView.overlays.global"
+          v-if="mapView.inGlobalView"
           type="button"
           class="glass-panel pointer-events-auto rounded-panel px-3 py-1.5 text-xs text-ink-2 transition-colors hover:text-accent"
-          :title="t('map.globalBar', { city: city.current.name })"
           @click="mapEngine.fitBBox(city.current.bbox)"
         >
-          {{ t('map.globalBar', { city: city.current.name }) }}
+          <span v-if="mapView.overlays.global && !mapView.globalDegraded">
+            {{ t('map.globalSource', { source: mapView.globalProvider === 'gbif' ? 'GBIF' : 'iNaturalist' }) }} ·
+          </span>
+          {{ t('map.returnToCity', { city: cityName(city.current) }) }}
         </button>
       </Transition>
       <Transition name="panel">
         <div
-          v-if="mapView.inGlobalView && mapView.globalDegraded"
+          v-if="mapView.inGlobalView && mapView.overlays.global && mapView.globalDegraded"
           class="glass-panel px-3 py-1.5 text-xs text-warn"
         >
           {{ t('map.globalDegraded') }}

@@ -11,6 +11,8 @@
  *   底图 → 城市遮罩/边框 → 全球密度瓦片 → 本地热力 → 照片卡（HTML Marker，始终最上） /   basemap → city mask/bounds → global density tiles → local heatmap → photo cards (HTML markers, always on top)
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import type { AppLocale } from '@/i18n'
 import { mapEngine } from '@/map/MapEngine'
 import { ObservationCardLayer } from '@/map/layers/ObservationCardLayer'
 import { HeatmapLayer } from '@/map/layers/HeatmapLayer'
@@ -24,6 +26,8 @@ import { useUiStore } from '@/stores/ui'
 import { useObservationPoints } from '@/composables/queries'
 
 const container = ref<HTMLDivElement | null>(null)
+const { locale } = useI18n()
+let unsubscribeReady: (() => void) | undefined
 
 const themeStore = useThemeStore()
 const mapView = useMapViewStore()
@@ -51,6 +55,8 @@ onMounted(() => {
     container: container.value,
     center: city.current.center,
     zoom: 9,
+    bbox: city.current.bbox,
+    locale: locale.value as AppLocale,
     theme: themeStore.theme,
     basemap: mapView.basemap,
     mode: mapView.mode
@@ -60,8 +66,6 @@ onMounted(() => {
   mapEngine.addLayer(heatLayer)
   mapEngine.addLayer(cardLayer)
 
-  // 首屏直接定位到城市（无动画） / Position straight onto the city on first paint (no animation)
-  mapEngine.fitBBox(city.current.bbox, false)
   boundsLayer.setBBox(city.current.bbox)
   globalLayer.setCityBBox(city.current.bbox)
   applyOverlays()
@@ -72,14 +76,18 @@ onMounted(() => {
     mapView.zoom = map.getZoom()
   }
   map.on('moveend', syncView)
-  mapEngine.onReady(() => {
+  unsubscribeReady = mapEngine.onReady(() => {
     mapView.ready = true
     syncView()
   })
 })
 
 onBeforeUnmount(() => {
+  unsubscribeReady?.()
   mapEngine.destroy()
+  mapView.inGlobalView = false
+  mapView.globalDegraded = false
+  mapView.bounds = null
   mapView.ready = false
 })
 
@@ -88,7 +96,8 @@ onBeforeUnmount(() => {
 watch(() => themeStore.theme, (t) => mapEngine.setTheme(t))
 watch(() => mapView.basemap, (b) => mapEngine.setBasemap(b))
 watch(() => mapView.mode, (m) => mapEngine.setMode(m))
-watch(() => mapView.globalProvider, (p) => globalLayer.setProvider(p))
+watch(locale, (value) => mapEngine.setLocale(value as AppLocale))
+watch(() => mapView.globalProvider, (p) => globalLayer.setProvider(p), { immediate: true })
 
 // 城市切换：飞行定位 + 更新范围框与全球视角判定 / City switch: fly-to + refresh the bbox and global-view detection
 watch(

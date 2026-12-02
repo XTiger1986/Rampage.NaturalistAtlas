@@ -35,6 +35,7 @@ const bounds = refDebounced(computed(() => mapView.bounds), 400)
 /** 列表查询：筛选 + 视野（坐标保留 4 位小数，提高缓存命中） / List query: filters + view (coordinates keep 4 decimals to improve cache hits) */
 const query = computed(() => ({
   ...filter.query,
+  cityId: mapView.ready && !mapView.inGlobalView && bounds.value ? filter.query.cityId : undefined,
   bbox: bounds.value ? bounds.value.map((n) => n.toFixed(4)).join(',') : undefined
 }))
 
@@ -84,28 +85,32 @@ function haversineKm(lng1: number, lat1: number, lng2: number, lat2: number): nu
 
 <template>
   <div>
-    <PanelHeader :title="cityName(city.current)" :subtitle="t('app.slogan')" />
-    <div class="px-5 pt-4 pb-2">
-      <div class="flex items-baseline justify-between">
-        <h2 class="font-display text-sm font-semibold text-ink">{{ t('explore.latest') }}</h2>
-        <span v-if="total != null" class="text-xs text-ink-3">
-          {{ t('explore.inView', { n: formatNumber(total) }) }}
-        </span>
+    <PanelHeader
+      :title="mapView.inGlobalView ? t('map.global') : cityName(city.current)"
+      :subtitle="mapView.inGlobalView ? t('map.globalHint') : t('app.slogan')"
+    />
+    <template v-if="!mapView.inGlobalView">
+      <div class="px-5 pt-4 pb-2">
+        <div class="flex items-baseline justify-between">
+          <h2 class="font-display text-sm font-semibold text-ink">{{ t('explore.latest') }}</h2>
+          <span v-if="total != null" class="text-xs text-ink-3">
+            {{ t('explore.inView', { n: formatNumber(total) }) }}
+          </span>
+        </div>
+        <div class="mt-1 flex min-h-6 items-center justify-between">
+          <NCheckbox v-model:checked="sortByDistance" size="small" class="text-xs">
+            {{ t('explore.sortByDistance') }}
+          </NCheckbox>
+          <span v-if="isFetchingNextPage" class="text-xs text-ink-3">{{ t('common.loading') }}</span>
+        </div>
       </div>
-      <div class="mt-1 flex min-h-6 items-center justify-between">
-        <NCheckbox v-model:checked="sortByDistance" size="small" class="text-xs">
-          {{ t('explore.sortByDistance') }}
-        </NCheckbox>
-        <span v-if="isFetchingNextPage" class="text-xs text-ink-3">{{ t('common.loading') }}</span>
-      </div>
-      <p v-if="mapView.inGlobalView" class="mt-1 text-xs text-ink-3">{{ t('map.globalHint') }}</p>
-    </div>
-    <QueryState :loading="isLoading" :error="error" :empty="items.length === 0" @retry="refetch()">
-      <div class="grid grid-cols-2 gap-3 px-5 pb-4">
-        <PhotoCard v-for="o in items" :key="o.id" :obs="o" :ids="ids" />
-      </div>
-      <!-- 无限滚动哨兵 / Infinite-scroll sentinel -->
-      <div ref="sentinel" class="h-px w-full" />
-    </QueryState>
+      <QueryState :loading="!bounds || isLoading" :error="error" :empty="items.length === 0" @retry="refetch()">
+        <div class="grid grid-cols-2 gap-3 px-5 pb-4">
+          <PhotoCard v-for="o in items" :key="o.id" :obs="o" :ids="ids" />
+        </div>
+        <!-- 无限滚动哨兵 / Infinite-scroll sentinel -->
+        <div ref="sentinel" class="h-px w-full" />
+      </QueryState>
+    </template>
   </div>
 </template>

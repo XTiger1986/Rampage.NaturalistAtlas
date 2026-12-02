@@ -66,7 +66,8 @@ export default {
     mode25d: '2.5D',
     mode3d: '3D',
     mode2dTip: '平面地图',
-    mode25dTip: '倾斜视角 + 建筑',
+    mode25dTip: '倾斜视角',
+    mode25dBuildingTip: '倾斜视角和建筑挤出',
     mode3dTip: '地形 + 地球仪',
     layers: '图层',
     basemap: '底图',
@@ -77,13 +78,15 @@ export default {
     cityBounds: '城市范围',
     globalProvider: '全球数据源',
     truncated: '当前条件下共 {total} 条，已显示最新 {n} 条，放大或加筛选查看更多',
-    globalHint: '已切换到全球视角（数据源官方密度瓦片）',
-    globalBar: '全球视角 · 数据来自 iNaturalist / GBIF 官方瓦片 · 点击回到 {city}',
+    globalHint: '返回已选城市可查看当地观察记录',
+    globalSource: '{source} 密度瓦片',
+    returnToCity: '返回{city}',
     globalDegraded: '全球瓦片暂时不可用（源站无响应），已暂时隐藏全球图层',
     obscured: '位置经保护性模糊'
   },
   basemap: {
-    ofm: 'OpenFreeMap 矢量',
+    offline: '离线矢量',
+    openfreemap: 'OpenFreeMap 街道与建筑',
     tianditu: '天地图',
     imagery: '卫星影像'
   },

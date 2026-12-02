@@ -27,7 +27,7 @@ const overlayKeys: (keyof OverlayToggles)[] = ['cards', 'heatmap', 'global', 'ci
         <div class="mb-2 text-xs text-ink-3">{{ t('map.basemap') }}</div>
         <NRadioGroup v-model:value="mapView.basemap" size="small">
           <div class="flex flex-col gap-1.5">
-            <NRadio v-for="b in BASEMAPS" :key="b.id" :value="b.id">{{ t(`basemap.${b.id}`) }}</NRadio>
+            <NRadio v-for="id in BASEMAPS" :key="id" :value="id">{{ t(`basemap.${id}`) }}</NRadio>
           </div>
         </NRadioGroup>
       </section>
