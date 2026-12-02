@@ -9,7 +9,7 @@ import type { FeatureCollection, Point } from 'geojson'
 import type { ObservationPoint } from '@/api/types'
 import type { ThemeId } from '@/theme/themes'
 import type { AtlasLayer } from '../MapEngine'
-import { firstSymbolLayerId } from '../viewModes'
+import { firstBasemapDetailLayerId } from '../viewModes'
 
 const SOURCE_ID = 'atlas-heat'
 const LAYER_ID = 'atlas-heat'
@@ -81,7 +81,7 @@ export class HeatmapLayer implements AtlasLayer {
             ]
           }
         },
-        firstSymbolLayerId(map)
+        firstBasemapDetailLayerId(map)
       )
     }
   }

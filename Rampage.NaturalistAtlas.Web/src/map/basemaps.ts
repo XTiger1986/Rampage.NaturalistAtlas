@@ -5,7 +5,7 @@
  *
  * | id       | 服务                         | 类型     | key       | 说明 | / | id | service | type | key | notes |
  * |----------|------------------------------|----------|-----------|------|
- * | offline  | Natural Earth                | 矢量     | 无需      | 默认；随前端发布的陆地、湖泊与城市注记 |
+ * | offline  | Natural Earth + Overture Maps | 矢量    | 无需      | 默认；随前端发布的地貌、行政边界和城市注记 |
  * | openfreemap | OpenFreeMap（OpenMapTiles） | 矢量     | 无需      | 在线街道与建筑细节；自带 building 图层供 2.5D 挤出 |
  * | tianditu | 天地图（国家地理信息公共服务）| 栅格     | 免费申请  | CGCS2000≈WGS-84，带审图号，国内公开上线推荐；配置 VITE_TIANDITU_KEY 后出现 | / | tianditu | national geospatial public service of China | raster | free key | CGCS2000≈WGS-84 with an approved map number, recommended for public launch in mainland China; appears once VITE_TIANDITU_KEY is configured |
  * | imagery  | Esri World Imagery           | 栅格影像 | 无需      | 卫星影像；须保留署名 | / | imagery | Esri World Imagery | raster imagery | none | satellite imagery; attribution must be kept |
@@ -15,6 +15,7 @@
 import type { StyleSpecification, LayerSpecification } from 'maplibre-gl'
 import type { AppLocale } from '@/i18n'
 import type { ThemeId } from '@/theme/themes'
+import { offlineBoundaryLayers, offlineBoundarySources } from './offlineBoundaries'
 import physicalUrl from './data/world-physical.json?url'
 import citiesUrl from './data/world-cities.json?url'
 
@@ -73,7 +74,8 @@ function offlineStyle(theme: ThemeId, locale: AppLocale): StyleSpecification {
         type: 'geojson', data: physicalUrl, maxzoom: 9,
         attribution: '<a href="https://www.naturalearthdata.com/">Natural Earth</a>'
       },
-      'natural-earth-cities': { type: 'geojson', data: citiesUrl, maxzoom: 10 }
+      'natural-earth-cities': { type: 'geojson', data: citiesUrl, maxzoom: 10 },
+      ...offlineBoundarySources
     },
     layers: [
       { id: 'offline-ocean', type: 'background', paint: { 'background-color': p.water } },
@@ -87,6 +89,7 @@ function offlineStyle(theme: ThemeId, locale: AppLocale): StyleSpecification {
         filter: ['==', ['get', 'kind'], 'lake'],
         paint: { 'fill-color': p.water }
       },
+      ...offlineBoundaryLayers(theme),
       {
         id: 'offline-city-labels', type: 'symbol', source: 'natural-earth-cities',
         filter: ['<=', ['get', 'minZoom'], ['zoom']],

@@ -75,7 +75,7 @@ export default {
     cards: '照片卡',
     heatmap: '热力图',
     global: '全球视角',
-    cityBounds: '城市范围',
+    cityBounds: '城市视野框',
     globalProvider: '全球数据源',
     truncated: '当前条件下共 {total} 条，已显示最新 {n} 条，放大或加筛选查看更多',
     globalHint: '点击带圆点的地名切换城市',

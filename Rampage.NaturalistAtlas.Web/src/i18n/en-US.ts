@@ -77,7 +77,7 @@ const enUS: typeof zhCN = {
     cards: 'Photo cards',
     heatmap: 'Heatmap',
     global: 'Global view',
-    cityBounds: 'City bounds',
+    cityBounds: 'City viewport outline',
     globalProvider: 'Global source',
     truncated: '{total} records matched; showing the latest {n}. Zoom in or filter to see more',
     globalHint: 'Select a city marked with a dot',

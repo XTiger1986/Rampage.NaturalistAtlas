@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 // 只测纯函数：屏蔽地图引擎与视图模式模块（它们引入完整 maplibre-gl）
 vi.mock('maplibre-gl', () => ({}))
-vi.mock('../../viewModes', () => ({ firstSymbolLayerId: () => '' }))
+vi.mock('../../viewModes', () => ({ firstBasemapDetailLayerId: () => '' }))
 
 import { expandMonths } from '../GlobalTileLayer'
 

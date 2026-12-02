@@ -9,7 +9,7 @@ import type { Feature, Polygon } from 'geojson'
 import type { BBox } from '@/api/types'
 import type { ThemeId } from '@/theme/themes'
 import type { AtlasLayer } from '../MapEngine'
-import { firstSymbolLayerId } from '../viewModes'
+import { firstBasemapDetailLayerId } from '../viewModes'
 
 const SOURCE_ID = 'atlas-city-bounds'
 const MASK_LAYER = 'atlas-city-mask'
@@ -73,7 +73,7 @@ export class CityBoundsLayer implements AtlasLayer {
       map.addSource(SOURCE_ID, { type: 'geojson', data: this.geojson() })
     }
     const s = STYLE[this.theme]
-    const before = firstSymbolLayerId(map)
+    const before = firstBasemapDetailLayerId(map)
     const visibility = this.visible ? 'visible' : 'none'
     if (!map.getLayer(MASK_LAYER)) {
       map.addLayer(

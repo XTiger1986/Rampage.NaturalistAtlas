@@ -12,7 +12,7 @@ import type { ObservationPoint, TaxonInfo } from '@/api/types'
 import type { ThemeId } from '@/theme/themes'
 import { taxonColor } from '@/theme/taxonPalette'
 import type { AtlasLayer } from '../MapEngine'
-import { firstSymbolLayerId } from '../viewModes'
+import { firstBasemapDetailLayerId } from '../viewModes'
 
 const RANGE_SOURCE = 'atlas-species-range'
 const RANGE_LAYER = 'atlas-species-range'
@@ -64,7 +64,7 @@ export class SpeciesFocusLayer implements AtlasLayer {
 
   mount(map: MlMap): void {
     this.map = map
-    const before = firstSymbolLayerId(map)
+    const before = firstBasemapDetailLayerId(map)
     const range = this.rangeTiles()
     if (range && !map.getSource(RANGE_SOURCE)) {
       map.addSource(RANGE_SOURCE, { type: 'raster', ...range, maxzoom: 12, attribution: 'iNaturalist / GBIF' })

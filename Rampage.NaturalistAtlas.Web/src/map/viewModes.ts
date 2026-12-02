@@ -15,6 +15,7 @@
 import type { Map as MlMap, SkySpecification } from 'maplibre-gl'
 import type { ThemeId } from '@/theme/themes'
 import { themePatch } from './basemaps'
+import { FIRST_OFFLINE_BOUNDARY_LAYER } from './offlineBoundaries'
 
 /** 视图模式 / View mode */
 export type ViewMode = '2d' | '2.5d' | '3d'
@@ -73,9 +74,9 @@ function skyOf(theme: ThemeId): SkySpecification {
   }
 }
 
-/** 取第一个 symbol 图层 id（自有面/栅格图层插在其下，保证地名注记在最上层） / Get the first symbol layer id (owned fill/raster layers insert below it so place labels stay on top) */
-export function firstSymbolLayerId(map: MlMap): string | undefined {
-  return map.getStyle().layers.find((l) => l.type === 'symbol')?.id
+/** Insert density and terrain layers below basemap boundaries and labels. */
+export function firstBasemapDetailLayerId(map: MlMap): string | undefined {
+  return map.getStyle().layers.find((layer) => layer.id === FIRST_OFFLINE_BOUNDARY_LAYER || layer.type === 'symbol')?.id
 }
 
 /** 确保 DEM 数据源与山体阴影、建筑挤出图层存在（幂等；样式重载后需重新调用） / Ensure the DEM sources plus the hillshade and building-extrusion layers exist (idempotent; re-invoke after style reloads) */
@@ -115,7 +116,7 @@ function ensureTerrainAssets(map: MlMap, theme: ThemeId): void {
           'hillshade-accent-color': night ? '#0b1512' : '#8c7a62'
         }
       },
-      firstSymbolLayerId(map)
+      firstBasemapDetailLayerId(map)
     )
   }
   // 建筑挤出：仅矢量底图（OpenMapTiles 的 building 图层）可用 / Building extrusion: available only on vector basemaps (the OpenMapTiles building layer)
@@ -135,7 +136,7 @@ function ensureTerrainAssets(map: MlMap, theme: ThemeId): void {
           'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0, 14.5, theme === 'night' ? 0.75 : 0.85]
         }
       },
-      firstSymbolLayerId(map)
+      firstBasemapDetailLayerId(map)
     )
   }
 }

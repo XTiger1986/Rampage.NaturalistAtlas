@@ -11,7 +11,7 @@ English | [简体中文](Readme_cn.md)
 ## Features
 
 - 🗺 **Map exploration** — MapLibre GL map with clustered observation points, selectable city labels and a city dropdown, a time slider (month / ten-day periods), and filters for iconic taxon, quality grade and photo-only
-- **Bundled vector basemap** — The browser caches the Natural Earth land, lakes, and bilingual city labels. The layers menu offers OpenFreeMap for street and building detail.
+- **Bundled vector basemap** — The browser caches land, lakes, bilingual labels, national and regional boundaries, and available municipal boundaries. The layers menu offers OpenFreeMap for street and building detail.
 - 🐦 **Species** — species rank (most recorded / most observers / rarest), species profile with ancestor chain and similar-species discovery
 - 🌸 **Phenology** — ten-day and monthly emergence statistics, phenology matrix (top species × 12 months) with peak-month sorting and native PNG export
 - 🏙 **City overview** — 12-month record trends, iconic-taxon distribution, rising stars of the month

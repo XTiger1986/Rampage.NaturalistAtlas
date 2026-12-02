@@ -15,7 +15,7 @@ import type { Map as MlMap } from 'maplibre-gl'
 import type { BBox } from '@/api/types'
 import type { ThemeId } from '@/theme/themes'
 import type { AtlasLayer } from '../MapEngine'
-import { firstSymbolLayerId } from '../viewModes'
+import { firstBasemapDetailLayerId } from '../viewModes'
 
 /** 全球数据源 / Global data provider */
 export type GlobalProvider = 'inat' | 'gbif'
@@ -201,7 +201,7 @@ export class GlobalTileLayer implements AtlasLayer {
         layout: { visibility: 'none' },
         paint: { 'raster-opacity': 0, 'raster-opacity-transition': { duration: 600, delay: 0 }, 'raster-fade-duration': 200 }
       },
-      firstSymbolLayerId(map)
+      firstBasemapDetailLayerId(map)
     )
   }
 

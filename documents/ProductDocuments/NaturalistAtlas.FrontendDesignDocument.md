@@ -88,7 +88,7 @@ npm run build               # vue-tsc -b && vite build
 
 | id | 服务 | 类型 | key | 坐标系 | 用途 |
 |---|---|---|---|---|---|
-| `offline` | **Natural Earth** | 矢量 GeoJSON | 无需 | WGS-84 | **默认**，包含陆地、湖泊和城市注记，随前端发布 |
+| `offline` | **Natural Earth + Overture Maps** | 矢量 GeoJSON | 无需 | WGS-84 | **默认**，包含陆地、湖泊、分级行政边界和城市注记，随前端发布 |
 | `openfreemap` | **OpenFreeMap**（OpenMapTiles schema） | 矢量 | 无需 | WGS-84 / Web 墨卡托 | 在线街道和建筑详情。主题样式依次使用 `positron`、`dark`、`liberty`，`building` 图层用于建筑挤出 |
 | `tianditu` | **天地图**（国家地理信息公共服务平台） | 栅格 WMTS（`vec_w` + `cva_w`） | 免费申请 | CGCS2000 ≈ WGS-84 | 面向中国大陆公众上线的合规底图（带审图号）；配置 `VITE_TIANDITU_KEY` 后出现 |
 | `imagery` | **Esri World Imagery** | 栅格影像 | 无需 | Web 墨卡托 | 卫星影像；必须保留署名 |
@@ -100,6 +100,10 @@ npm run build               # vue-tsc -b && vite build
 > 备选（未接入，按需评估）：MapTiler / Stadia（免费额度需 key，样式更丰富）、Protomaps（自托管 PMTiles，零外部依赖）。
 
 离线底图采用 Natural Earth v5.1.2 的 1∶5000 万陆地和湖泊、1∶1000 万居民点，仅保留几何、名称、优先级与显示缩放级别。Vite 将数据生成为带内容哈希的 `/assets/` 文件，生产环境以 gzip 传输，并允许浏览器缓存一年。MapLibre 使用设备字体绘制注记，无需请求外部字形。站点入口、观察记录、全球密度瓦片和 3D 高程仍依赖各自的服务。[Natural Earth 数据源](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) · [公有领域使用条款](https://www.naturalearthdata.com/about/terms-of-use/)
+
+国界和省州界来自同版本的 Natural Earth 1∶1000 万行政界线，优先采用来源给出的 `FCLASS_CN` 分类。普通国界为实线，争议和未定界线为虚线。全球视角显示国界，缩放级别 3.5 起显示省州界，级别 6 起显示城市行政边界。城市轮廓来自 Overture Maps `2026-11-18.0` 的 `division_area` 陆地区划，包含中国地级行政区及能与站内目录对应的城市。选中城市的目录 bbox 作为「城市视野框」，可在图层面板切换。[Natural Earth 分类说明](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/packages/Natural_Earth_quick_start/LOCALIZATION.md) · [Overture 区划数据](https://docs.overturemaps.org/guides/divisions/)
+
+再生成时，下载同一 Natural Earth 标签下的 `ne_10m_admin_0_boundary_lines_land`、`ne_10m_admin_0_boundary_lines_disputed_areas`、`ne_10m_admin_0_boundary_lines_map_units` 和 `ne_10m_admin_1_states_provinces_lines` GeoJSON。安装 Shapely 与 DuckDB 2.0.1 后运行 `python scripts/build-offline-boundaries.py <Natural Earth 下载目录>`。脚本按固定版本提取、简化并输出三个独立缓存文件。`world-city-boundaries.json` 按 ODbL 1.0 提供，地图署名列出 OpenStreetMap、geoBoundaries 和 Overture Maps。[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Overture 署名说明](https://docs.overturemaps.org/attribution/)
 
 两种矢量底图的城市注记优先使用当前界面语言，按主题配置高对比文字与描边。旧版 `na.basemap=ofm` 使用新的默认底图，用户可在图层菜单中选择在线 OpenFreeMap。
 
@@ -219,7 +223,7 @@ npm run build               # vue-tsc -b && vite build
 - 模式切换的相机过渡为 1200 ms，样式重载时即时恢复。3D 缩放至 6 以下时，相机在移动结束后回到 0°，避免城市尺度的倾角把地球仪推到视窗下方。
 - `3d` 的 globe 投影在高缩放时自动过渡为墨卡托观感，所以"地球仪 → 城市地形"是连续的，不另设"地球仪"模式。
 - 选用 OpenFreeMap 时，2.5D 和 3D 可使用 OpenMapTiles `building` 图层绘制建筑挤出。`ViewModeSwitch` 随底图更新提示。
-- 自有面/栅格图层插在第一个 symbol 图层之下（`firstSymbolLayerId`），保证地名注记在最上。
+- 面和栅格叠加层由 `firstBasemapDetailLayerId` 插在行政界线和地名下方，保证热力图开启时仍能看到界线。
 - 模式持久化在 `mapView.mode`（`localStorage['na.viewMode']`），首次访问默认 `2d`；低端移动设备（`navigator.hardwareConcurrency <= 4`）切到 3D 时建议提示耗电（待开发）。
 
 ### 4.3 布局与路由
