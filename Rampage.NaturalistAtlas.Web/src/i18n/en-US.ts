@@ -80,7 +80,6 @@ const enUS: typeof zhCN = {
     cityBounds: 'City viewport outline',
     globalProvider: 'Global source',
     truncated: '{total} records matched; showing the latest {n}. Zoom in or filter to see more',
-    globalHint: 'Select a city marked with a dot',
     globalSource: '{source} density tiles',
     returnToCity: 'Return to {city}',
     globalDegraded: 'Global tiles are temporarily unavailable (source not responding) and have been hidden',
@@ -140,7 +139,12 @@ const enUS: typeof zhCN = {
   explore: {
     latest: 'Latest records',
     inView: '{n} in view',
-    sortByDistance: 'Sort by distance'
+    sortByDistance: 'Sort by distance',
+    longitude: 'Longitude {from} – {to}',
+    wrappedLongitude: 'Longitude {from} – {to} (across the date line)',
+    latitude: 'Latitude {from} – {to}',
+    viewportEmpty: 'No indexed observations in this view',
+    viewportEmptyHint: 'Try panning or zooming the map, or adjusting your filters.'
   },
   overview: {
     title: 'City overview',

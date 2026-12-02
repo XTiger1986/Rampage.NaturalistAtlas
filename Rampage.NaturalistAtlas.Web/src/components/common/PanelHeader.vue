@@ -15,7 +15,9 @@ defineProps<{
   <header class="flex items-end justify-between gap-3 border-b border-line px-5 pt-5 pb-3 pr-12">
     <div class="min-w-0">
       <h1 class="font-display truncate text-xl font-bold text-ink">{{ title }}</h1>
-      <p v-if="subtitle" class="mt-0.5 truncate text-xs text-ink-3">{{ subtitle }}</p>
+      <slot name="subtitle">
+        <p v-if="subtitle" class="mt-0.5 truncate text-xs text-ink-3">{{ subtitle }}</p>
+      </slot>
     </div>
     <div class="flex shrink-0 items-center gap-2">
       <slot name="actions" />

@@ -307,7 +307,7 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 
 **已实现**：`zoom < min(GLOBAL_ZOOM(8), 城市完整显示级别 − 1.5)` 或视野中心离开当前城市 bbox 时进入全球视角（相对阈值保证北京、重庆这类大城市完整显示时——级别本身就 < 8——仍是城市视角）——显示 iNat v1 热力（或 GBIF v2 密度）瓦片，同时隐藏本地照片卡/热力；回到城市内自动切回。筛选（类群 → `iconic_taxa`、月份 → `month`、鉴定级别 → `quality_grade`）同步为瓦片 URL 参数；GBIF 按主题选配色。
 
-全球视角下，探索侧栏显示「全球视角」并暂停城市观察列表查询。地图提示条显示当前瓦片来源及返回已选城市的入口，关闭密度瓦片或源站降级时仍可返回城市。
+全球视角下，探索侧栏标题显示「全球视角」及当前经纬度范围。相机停止移动后防抖 400 ms，按 bbox 跨城市分页查询本站已收录的公开观察记录，保留类群、时间和鉴定级别筛选。跨日界线时使用西边界大于东边界的 bbox，后端将经度条件分成日界线两侧，合并排序、计数和分页。无记录时显示视野空态。地图提示条显示当前瓦片来源及返回已选城市的入口。
 
 **待完善**：
 
@@ -426,7 +426,7 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 | GET | `/geo/cities` | — | `CityItem[]` | 10 分钟 |
 | GET | `/geo/search` | `keyword`、`limit`(12, ≤30) | `GeoSearchItem[]` | — |
 | GET | `/observation/points` | 筛选 + `limit`(8000, ≤10000) | `ObservationPointResult` | 5 分钟 |
-| GET | `/observation/list` | 筛选 + `pageIndex`、`pageSize`(24, ≤60)、`photoOnly`(false) | `PageData<ObservationCard>` | — |
+| GET | `/observation/list` | 筛选 + `pageIndex`、`pageSize`(24, ≤60)、`photoOnly`(false)。全球视角只传 bbox 与记录筛选条件 | `PageData<ObservationCard>` | — |
 | GET | `/observation/{id}` | — | `ObservationDetail` | — |
 | GET | `/species/rank` | 筛选 + `order`(record/observer/rare)、`keyword`、`pageIndex`、`pageSize`(30, ≤100) | `PageData<SpeciesRankItem>` | 5 分钟 |
 | GET | `/species/{id}` | `cityId` | `SpeciesDetail` | 5 分钟 |

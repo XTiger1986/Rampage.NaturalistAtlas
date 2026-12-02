@@ -78,7 +78,6 @@ export default {
     cityBounds: '城市视野框',
     globalProvider: '全球数据源',
     truncated: '当前条件下共 {total} 条，已显示最新 {n} 条，放大或加筛选查看更多',
-    globalHint: '点击带圆点的地名切换城市',
     globalSource: '{source} 密度瓦片',
     returnToCity: '返回{city}',
     globalDegraded: '全球瓦片暂时不可用（源站无响应），已暂时隐藏全球图层',
@@ -138,7 +137,12 @@ export default {
   explore: {
     latest: '最新记录',
     inView: '视野内 {n} 条',
-    sortByDistance: '按距离排序'
+    sortByDistance: '按距离排序',
+    longitude: '经度 {from} – {to}',
+    wrappedLongitude: '经度 {from} – {to}（跨日界线）',
+    latitude: '纬度 {from} – {to}',
+    viewportEmpty: '当前视野暂无已收录的观察记录',
+    viewportEmptyHint: '试试平移或缩放地图，或调整筛选。'
   },
   overview: {
     title: '城市总览',

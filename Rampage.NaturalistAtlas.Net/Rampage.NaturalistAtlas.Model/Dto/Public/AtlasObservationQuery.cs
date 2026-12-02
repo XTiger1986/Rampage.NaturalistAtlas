@@ -20,7 +20,7 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
         /// <summary>城市 id（city.id）/ City id</summary>
         public int? CityId { get; set; }
 
-        /// <summary>视口矩形 "w,s,e,n"（经纬度）/ Viewport rectangle "w,s,e,n" (degrees)</summary>
+        /// <summary>视口矩形 "w,s,e,n"（西经度大于东经度时跨日界线）/ Viewport rectangle "w,s,e,n" (west > east wraps the antimeridian)</summary>
         public string? Bbox { get; set; }
 
         /// <summary>类群代码，逗号分隔（IconicTaxon 1~14）/ Iconic taxon codes, comma separated</summary>
@@ -88,10 +88,10 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
                     return null;
                 }
             }
-            // 西 < 东、南 < 北，且在经纬度合法范围内（跨日界线的视口不在城市粒度业务范围内，不支持）
-            // West < east and south < north within valid ranges (antimeridian-crossing viewports are outside the city-scale scope)
-            bool valid = values[0] >= -180 && values[2] <= 180 && values[1] >= -90 && values[3] <= 90
-                && values[0] < values[2] && values[1] < values[3];
+            // A reversed longitude interval crosses the antimeridian. 180 to -180 has zero width.
+            bool valid = values[0] is >= -180 and <= 180 && values[2] is >= -180 and <= 180
+                && values[1] >= -90 && values[3] <= 90 && values[1] < values[3]
+                && values[0] != values[2] && !(values[0] == 180 && values[2] == -180);
             return valid ? values : null;
         }
 

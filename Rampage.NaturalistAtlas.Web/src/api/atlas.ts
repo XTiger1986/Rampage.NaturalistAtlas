@@ -41,8 +41,8 @@ export const observationApi = {
   points: (q: ObservationQuery, limit = 8000) =>
     get<ObservationPointResult>('/observation/points', { ...q, limit }),
   /** 卡片分页列表（最新优先；photoOnly = 仅有图记录，照片墙用） / Paginated card list (newest first; photoOnly = records with photos only, for photo walls) */
-  list: (q: ObservationQuery, pageIndex = 1, pageSize = 30, photoOnly = false) =>
-    get<PageData<ObservationCard>>('/observation/list', { ...q, pageIndex, pageSize, photoOnly }),
+  list: (q: ObservationQuery, pageIndex = 1, pageSize = 30, photoOnly = false, signal?: AbortSignal) =>
+    get<PageData<ObservationCard>>('/observation/list', { ...q, pageIndex, pageSize, photoOnly }, signal),
   /** 单条详情 / Single record detail */
   detail: (id: string) => get<ObservationDetail>(`/observation/${encodeURIComponent(id)}`)
 }

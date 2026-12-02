@@ -56,13 +56,14 @@ export function useObservationPoints(query: MaybeRefOrGetter<ObservationQuery>) 
  * restarts from page 1 (no manual reset needed); the caller triggers fetchNextPage when the sentinel element
  * at the list bottom enters the scroll area.
  */
-export function useObservationList(query: MaybeRefOrGetter<ObservationQuery>, pageSize = 30) {
+export function useObservationList(query: MaybeRefOrGetter<ObservationQuery | null>, pageSize = 30) {
   const q = useInfiniteQuery({
-    queryKey: computed(() => ['observation', 'list', toValue(query), pageSize]),
-    queryFn: ({ pageParam }) => observationApi.list(toValue(query), pageParam, pageSize),
-    enabled: computed(() => cityOk(toValue(query).cityId)),
+    queryKey: computed(() => ['observation', 'list', toValue(query), pageSize] as const),
+    queryFn: ({ queryKey: [, , viewport, size], pageParam, signal }) => viewport
+      ? observationApi.list(viewport, pageParam, size, false, signal)
+      : Promise.resolve({ pager: null, dataList: [] }),
+    enabled: computed(() => toValue(query) !== null),
     staleTime: DETAIL_STALE,
-    placeholderData: keepPreviousData,
     initialPageParam: 1,
     getNextPageParam: (last: PageData<ObservationCard>) =>
       last.pager && last.pager.totalPage != null && last.pager.pageIndex < last.pager.totalPage

@@ -37,7 +37,10 @@ namespace Rampage.NaturalistAtlas.DAL
             decimal[]? bbox = query.GetBBox();
             if (bbox != null)
             {
-                sb.Append(" AND o.lng BETWEEN @West AND @East AND o.lat BETWEEN @South AND @North");
+                sb.Append(" AND o.lat BETWEEN @South AND @North");
+                sb.Append(bbox[0] <= bbox[2]
+                    ? " AND o.lng BETWEEN @West AND @East"
+                    : " AND (o.lng BETWEEN @West AND 180 OR o.lng BETWEEN -180 AND @East)");
                 param["West"] = bbox[0];
                 param["South"] = bbox[1];
                 param["East"] = bbox[2];

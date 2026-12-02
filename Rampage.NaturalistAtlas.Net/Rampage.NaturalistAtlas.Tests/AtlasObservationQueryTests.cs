@@ -60,6 +60,15 @@ namespace Rampage.NaturalistAtlas.Tests
         }
 
         [Fact]
+        public void GetBBox_AcceptsAntimeridianAndWholeWorld()
+        {
+            Assert.Equal(new decimal[] { 170, -40, -170, 10 }, new AtlasObservationQuery { Bbox = "170,-40,-170,10" }.GetBBox());
+            Assert.Equal(new decimal[] { -180, -90, 180, 90 }, new AtlasObservationQuery { Bbox = "-180,-90,180,90" }.GetBBox());
+            Assert.Null(new AtlasObservationQuery { Bbox = "180,-40,-180,10" }.GetBBox());
+            Assert.Null(new AtlasObservationQuery { Bbox = "181,-40,-170,10" }.GetBBox());
+        }
+
+        [Fact]
         public void GetDateWindow_ParsesIsoDates()
         {
             AtlasObservationQuery q = new() { D1 = "2026-01-01", D2 = "2026-01-31" };
