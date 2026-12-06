@@ -127,4 +127,8 @@ C# 规范由 [.editorconfig](Rampage.NaturalistAtlas.Net/.editorconfig) 固化�
 
 **Nicholas Chow (XTiger1986)** · [1986z.com](https://1986z.com)
 
-© 2026 保留所有权利。
+## 许可协议
+
+本项目基于 [MIT License](LICENSE) 开源。
+
+许可证仅覆盖本仓库自身的代码。内置的第三方库与地图数据，以及应用中展示的观察记录照片，仍沿用各自的许可协议。

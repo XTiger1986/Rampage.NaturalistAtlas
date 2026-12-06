@@ -127,4 +127,8 @@ C# conventions are enforced via [.editorconfig](Rampage.NaturalistAtlas.Net/.edi
 
 **Nicholas Chow (XTiger1986)** · [1986z.com](https://1986z.com)
 
-© 2026. All rights reserved.
+## License
+
+This project is open sourced under the [MIT License](LICENSE).
+
+The license covers this repository's own code only. Bundled third-party libraries and map data, as well as the observation photos shown in the app, remain under their respective licenses.
