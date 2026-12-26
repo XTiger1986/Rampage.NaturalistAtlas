@@ -66,7 +66,7 @@ Rampage.NaturalistAtlas/
 
 ### 2. 后端
 
-每个站点读取各自的 `config/app.json`（数据库连接、AES 密钥、日志配置）。配置好后：
+将配套的 `Rampage` 仓库放在本仓库的同级目录。各宿主从自己的 `config/app.json` 和环境配置读取数据库连接、AES 密钥等设置。配置好本地环境后可启动两个 Web 站点。
 
 ```bash
 # 公开 JSON API（http://localhost:5214）
@@ -76,11 +76,34 @@ dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.WebApi
 dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.ManagementSite
 ```
 
-运行单元测试：
+#### 日志升级与验证
 
-```bash
-dotnet test Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Tests
+WebApi、ManagementSite 和 Collector 通过 `../Rampage/Rampage/Rampage.csproj` 引入 **log4net 3.6.0**。升级共享框架后，三个宿主都要重新构建并生成发布包。已有发布目录不会自动更新。
+
+Rampage 优先用首个启动参数作为环境名，未传时读取 `DOTNET_ENVIRONMENT`，默认 `Development`。它在宿主目录下查找 `config/log4net.{环境名}.config`，文件缺失时回退到 `config/log4net.config`。
+
+- 开发和默认配置用 `RollingFileAppender`，级别为 `ALL`。
+- `Production` 使用 `FileAppender` 和 `MinimalLock`，仅记录 `WARN` 及以上级别。让服务账号可写 `__Logs/`，并用系统工具轮转 `naturalist-webapi.log`、`naturalist-admin.log` 和 `naturalist-collector.log`。
+
+使用仅含测试配置的工作副本，在仓库根目录打开 PowerShell。下列命令按部署脚本的 Linux 参数生成本地文件，不执行远程部署。
+
+```powershell
+$net = 'Rampage.NaturalistAtlas.Net'
+$env:NATURALIST_ATLAS_TEST_DATABASE = $null
+dotnet build "$net/Rampage.NaturalistAtlas.sln" -c Release
+dotnet test "$net/Rampage.NaturalistAtlas.Tests" -c Release --no-build
+foreach ($name in 'WebApi', 'ManagementSite', 'Collector') {
+    $hostName = "Rampage.NaturalistAtlas.$name"
+    $out = "artifacts/log-check/$name"
+    dotnet publish "$net/$hostName" -c Release -r linux-x64 --self-contained true `
+        -p:RuntimeFrameworkVersion=8.0.34 -p:ServerGarbageCollection=false -o $out
+    Select-String -Path "$out/$hostName.deps.json" -SimpleMatch '"log4net/3.6.0"'
+}
 ```
+
+测试前清除 `NATURALIST_ATLAS_TEST_DATABASE`，数据库用例会跳过。可另用 [test-atlas-db.ps1](scripts/test-atlas-db.ps1) 在临时 PostgreSQL 集群运行完整套件。逐包核对依赖清单、`log4net.dll` 和三份日志 XML。在隔离环境检查两个 Web 站点的 `/healthz` 返回 `200 ok`，另用测试日志验证中文、编号和异常消息，并确认生产配置过滤 `INFO`。
+
+离线验证 Collector 时仅连接临时空库，确认设置和城市表中没有采集目标，再以 `Production --run-histogram` 启动。一次性任务完成后需停止后台等待的进程。这个检查不覆盖外部采集，也无法验证目标 Linux 主机的目录权限和日志轮转。
 
 ### 3. 前端
 

@@ -66,7 +66,7 @@ For a new installation, run the [schema scripts](documents/DatabaseTablesDesign/
 
 ### 2. Backend
 
-Each site reads `config/app.json` (database connection, AES key, logging). Configure the connections, then:
+Check out the matching `Rampage` repository alongside this repository. Each host reads database connections, AES keys and other settings from its own `config/app.json` and environment overrides. Configure local settings before starting the two web applications.
 
 ```bash
 # Public JSON API (http://localhost:5214)
@@ -76,11 +76,34 @@ dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.WebApi
 dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.ManagementSite
 ```
 
-Run the test suite:
+#### Logging upgrade and verification
 
-```bash
-dotnet test Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Tests
+WebApi, ManagementSite and Collector inherit **log4net 3.6.0** from `../Rampage/Rampage/Rampage.csproj`. Rebuild and republish all three after upgrading the shared framework. Existing packages retain their original dependencies.
+
+Rampage takes the environment name from the first argument, then `DOTNET_ENVIRONMENT`, defaulting to `Development`. It loads `config/log4net.{environment}.config` from the host directory and falls back to `config/log4net.config` if the file is missing.
+
+- Development and fallback configurations use `RollingFileAppender` at level `ALL`.
+- `Production` uses `FileAppender` with `MinimalLock` and records `WARN` and above. Grant the service account write access to `__Logs/` and configure system log rotation for `naturalist-webapi.log`, `naturalist-admin.log` and `naturalist-collector.log`.
+
+Use a working copy with test settings only. From the repository root, run these PowerShell commands to create local packages using the deployment script's Linux options. They do not deploy to a server.
+
+```powershell
+$net = 'Rampage.NaturalistAtlas.Net'
+$env:NATURALIST_ATLAS_TEST_DATABASE = $null
+dotnet build "$net/Rampage.NaturalistAtlas.sln" -c Release
+dotnet test "$net/Rampage.NaturalistAtlas.Tests" -c Release --no-build
+foreach ($name in 'WebApi', 'ManagementSite', 'Collector') {
+    $hostName = "Rampage.NaturalistAtlas.$name"
+    $out = "artifacts/log-check/$name"
+    dotnet publish "$net/$hostName" -c Release -r linux-x64 --self-contained true `
+        -p:RuntimeFrameworkVersion=8.0.34 -p:ServerGarbageCollection=false -o $out
+    Select-String -Path "$out/$hostName.deps.json" -SimpleMatch '"log4net/3.6.0"'
+}
 ```
+
+Clear `NATURALIST_ATLAS_TEST_DATABASE` before testing to skip database cases. Run [test-atlas-db.ps1](scripts/test-atlas-db.ps1) separately for the full suite on disposable PostgreSQL. Verify the dependency manifest, `log4net.dll` and three logging XML files in each package. In isolation, check that `/healthz` returns `200 ok` on both web hosts. Write test messages to check Unicode, log IDs, exception text and production filtering of `INFO`.
+
+For an offline Collector check, connect only to a disposable database with empty settings and city tables. Confirm there are no collection targets before starting with `Production --run-histogram`. Stop the headless process once the one-shot task completes. This check leaves external collection, target Linux filesystem permissions and log rotation untested.
 
 ### 3. Frontend
 
