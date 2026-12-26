@@ -8,6 +8,7 @@
     List<ReportRowDto> dataList = Model!.DataList;
     DataPager DataPager = Model!.DataPager!;
     ReportAdminFilter dataFilter = Model!.DataFilter;
+    string returnQuery = Uri.EscapeDataString(Context.Request.QueryString.Value ?? "");
 }
 
 @section Head {
@@ -122,7 +123,7 @@
                             <td class="text-nowrap">
                                 @if (item.Status == ReportStatus.Pending)
                                 {
-                                    <a href="~/Report/Report_Handle?ReportId=@(item.Id)" class="btn btn-sm btn-primary">
+                                    <a href="~/Report/Report_Handle?ReportId=@(item.Id)&amp;returnQuery=@returnQuery" class="btn btn-sm btn-primary">
                                         <i class="fa-solid fa-gavel me-1"></i>处理
                                     </a>
                                 }

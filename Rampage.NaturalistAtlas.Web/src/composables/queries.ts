@@ -13,8 +13,15 @@
  */
 import { computed, toValue } from 'vue'
 import type { MaybeRefOrGetter } from 'vue'
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/vue-query'
+import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery } from '@tanstack/vue-query'
 import { gapsApi, geoApi, observationApi, phenologyApi, reportApi, speciesApi, statsApi, taxonApi } from '@/api/atlas'
+import { useUiStore } from '@/stores/ui'
+import { useCityStore } from '@/stores/city'
+import { useMapViewStore } from '@/stores/mapView'
+import { pointViewport } from '@/utils/viewportBounds'
+import { refDebounced } from '@vueuse/core'
+import { ApiError } from '@/api/http'
+import { useQueryClient } from '@tanstack/vue-query'
 import type {
   EmergenceMode,
   ObservationCard,
@@ -35,16 +42,49 @@ function cityOk(cityId: number | undefined): boolean {
   return typeof cityId === 'number' && cityId > 0
 }
 
+/** 时间滑块预取与地图共享同一有效版本。 */
+export function pointsOptions(q: ObservationQuery, revision: number | null) {
+  return queryOptions({
+    queryKey: ['observation', 'points', q, revision] as const,
+    queryFn: ({ signal }) => observationApi.points(q, 8000, signal),
+    enabled: revision !== null && cityOk(q.cityId),
+    staleTime: DETAIL_STALE,
+    // 仅同城、同版本的筛选变化可以沿用旧点位。撤下时须立即清空地图。
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey
+      return revision !== null && key?.[3] === revision && key[2].cityId === q.cityId ? previous : undefined
+    }
+  })
+}
+
 /** 城市级点位（地图照片卡与热力共用） / City-scoped points (shared by map photo cards and the heatmap) */
 export function useObservationPoints(query: MaybeRefOrGetter<ObservationQuery>) {
-  return useQuery({
-    queryKey: computed(() => ['observation', 'points', toValue(query)]),
-    queryFn: () => observationApi.points(toValue(query)),
-    enabled: computed(() => cityOk(toValue(query).cityId)),
+  const ui = useUiStore()
+  const map = useMapViewStore()
+  const city = useCityStore()
+  const revision = computed(() => map.inGlobalView ? null : ui.publicRevision)
+  const full = useQuery(computed(() => pointsOptions(toValue(query), revision.value)))
+  const liveBox = computed(() => pointViewport(map.bounds, city.current.bbox))
+  const settledBox = refDebounced(liveBox, 400)
+  const requestBox = computed(() => full.data.value?.truncated && !full.isPlaceholderData.value
+    && liveBox.value === settledBox.value && revision.value !== null ? settledBox.value : undefined)
+
+  // Use a separate key so a disabled viewport never cancels the shared city query.
+  const local = useQuery({
+    queryKey: computed(() => ['observation', 'viewportPoints', toValue(query), requestBox.value, revision.value] as const),
+    enabled: computed(() => !!requestBox.value),
+    queryFn: ({ queryKey: [, , filters, bbox], signal }) => observationApi.points({ ...filters, bbox }, 8000, signal),
     staleTime: DETAIL_STALE,
-    // 切换筛选时保留上一份点位，避免地图闪空 / Keep the previous points while filters change to avoid the map flashing empty
-    placeholderData: keepPreviousData
+    gcTime: 30_000,
+    retry: 1
   })
+  const scoped = computed(() => !!requestBox.value && !!local.data.value)
+  const data = computed(() => revision.value === null ? undefined : scoped.value ? local.data.value : full.data.value)
+  const failed = computed(() => !!full.error.value || (!!requestBox.value && !!local.error.value))
+  function retry() {
+    return requestBox.value ? local.refetch() : full.refetch()
+  }
+  return { data, scoped, failed, retry }
 }
 
 /**
@@ -60,7 +100,7 @@ export function useObservationList(query: MaybeRefOrGetter<ObservationQuery | nu
   const q = useInfiniteQuery({
     queryKey: computed(() => ['observation', 'list', toValue(query), pageSize] as const),
     queryFn: ({ queryKey: [, , viewport, size], pageParam, signal }) => viewport
-      ? observationApi.list(viewport, pageParam, size, false, signal)
+      ? observationApi.list(viewport, pageParam, size, viewport.photoOnly ?? false, signal)
       : Promise.resolve({ pager: null, dataList: [] }),
     enabled: computed(() => toValue(query) !== null),
     staleTime: DETAIL_STALE,
@@ -110,9 +150,22 @@ export function useSpeciesPhotos(
 
 /** 观察详情 / Observation detail */
 export function useObservationDetail(id: MaybeRefOrGetter<string | null>) {
+  const client = useQueryClient()
   return useQuery({
-    queryKey: computed(() => ['observation', 'detail', toValue(id)]),
-    queryFn: () => observationApi.detail(toValue(id)!),
+    queryKey: computed(() => ['observation', 'detail', toValue(id)] as const),
+    queryFn: async ({ queryKey: [, , key] }) => {
+      try {
+        return await observationApi.detail(key!)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 410) {
+          // Refresh every cached representation, including maps and cover photos.
+          void client.resetQueries({ predicate: ({ queryKey: [domain, action] }) =>
+            (domain === 'observation' && action !== 'detail') || domain === 'species' || domain === 'stats' })
+        }
+        throw error
+      }
+    },
+    retry: (attempt, error) => !(error instanceof ApiError && [404, 410].includes(error.code)) && attempt < 1,
     enabled: computed(() => !!toValue(id)),
     staleTime: DETAIL_STALE
   })
@@ -122,14 +175,14 @@ export function useObservationDetail(id: MaybeRefOrGetter<string | null>) {
 export function useSpeciesRank(
   query: MaybeRefOrGetter<ObservationQuery & { order: SpeciesRankOrder; keyword?: string }>,
   page: MaybeRefOrGetter<number>,
-  pageSize = 30
+  pageSize = 30,
+  enabled: MaybeRefOrGetter<boolean> = true
 ) {
   return useQuery({
-    queryKey: computed(() => ['species', 'rank', toValue(query), toValue(page), pageSize]),
-    queryFn: () => speciesApi.rank(toValue(query), toValue(page), pageSize),
-    enabled: computed(() => cityOk(toValue(query).cityId)),
-    staleTime: STAT_STALE,
-    placeholderData: keepPreviousData
+    queryKey: computed(() => ['species', 'rank', toValue(query), toValue(page), pageSize] as const),
+    queryFn: ({ queryKey: [, , q, index, size] }) => speciesApi.rank(q, index, size),
+    enabled: computed(() => toValue(enabled) && cityOk(toValue(query).cityId)),
+    staleTime: STAT_STALE
   })
 }
 
@@ -167,11 +220,10 @@ export function useEmergence(
 /** 物候矩阵 / Phenology matrix */
 export function usePhenologyMatrix(query: MaybeRefOrGetter<ObservationQuery & { top?: number }>) {
   return useQuery({
-    queryKey: computed(() => ['phenology', 'matrix', toValue(query)]),
-    queryFn: () => phenologyApi.matrix(toValue(query)),
+    queryKey: computed(() => ['phenology', 'matrix', toValue(query)] as const),
+    queryFn: ({ queryKey: [, , q] }) => phenologyApi.matrix(q),
     enabled: computed(() => cityOk(toValue(query).cityId)),
-    staleTime: STAT_STALE,
-    placeholderData: keepPreviousData
+    staleTime: STAT_STALE
   })
 }
 

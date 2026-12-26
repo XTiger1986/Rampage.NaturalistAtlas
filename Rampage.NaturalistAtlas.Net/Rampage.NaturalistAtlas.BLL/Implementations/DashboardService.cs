@@ -70,7 +70,7 @@ namespace Rampage.NaturalistAtlas.BLL
                 ObservationDao.GetIngestTrendList(now.Date.AddDays(-29), cityId),
                 now.Date.AddDays(-29), now.Date);
 
-            DateOnly monthFrom = DateOnly.FromDateTime(now.AddMonths(-11));
+            DateOnly monthFrom = FirstDashboardMonth(now);
             result.Monthly12 = FillMonthGaps(
                 ObservationDao.GetMonthlyDistributionList(monthFrom, cityId),
                 monthFrom, DateOnly.FromDateTime(now));
@@ -89,6 +89,11 @@ namespace Rampage.NaturalistAtlas.BLL
             result.PendingReportCount = ReportDao.Count(r => r.Status == ReportStatus.Pending);
             result.SyncHealthList = BuildSyncHealth();
             return result;
+        }
+
+        internal static DateOnly FirstDashboardMonth(DateTime now)
+        {
+            return new DateOnly(now.Year, now.Month, 1).AddMonths(-11);
         }
 
         /// <summary>
@@ -116,12 +121,17 @@ namespace Rampage.NaturalistAtlas.BLL
         private List<SyncTaskHealthDto> BuildSyncHealth()
         {
             List<SyncTaskHealthDto> healthList = new List<SyncTaskHealthDto>();
-            List<SyncCursor> cursorList = SyncCursorDao.SelectList(c => true);
-            // PG 堆内更新行会漂移：内存按任务序稳定排序兜底
-            foreach (SyncCursor cursor in cursorList.OrderBy(c => c.Task).ThenBy(c => c.CityId))
+            List<SyncCursor> cursorList = SyncCursorDao.GetHealthRows();
+            var cities = CityDao.GetAdminCityOptions().ToDictionary(c => c.Id, c => c.DisplayName);
+            foreach (SyncCursor cursor in cursorList)
             {
                 healthList.Add(new SyncTaskHealthDto
                 {
+                    SourceId = (int)cursor.Source,
+                    SourceName = EnumReader.GetText(cursor.Source) ?? cursor.Source.ToString(),
+                    CityId = cursor.CityId,
+                    CityName = cursor.CityId == 0 ? "全局任务" : cities.GetValueOrDefault(cursor.CityId, $"城市 #{cursor.CityId}"),
+                    RequiresAttention = cursor.LastRunStatus is CursorRunStatus.Failed or CursorRunStatus.CircuitSkipped,
                     TaskCode = cursor.Task ?? "-",
                     Task = SyncTaskCodes.LabelOf(cursor.Task),
                     LastRunStatusText = EnumReader.GetText(cursor.LastRunStatus)!,
@@ -130,7 +140,10 @@ namespace Rampage.NaturalistAtlas.BLL
                     LastRunMessage = cursor.LastRunMessage
                 });
             }
-            return healthList;
+            return healthList.OrderByDescending(row => row.RequiresAttention)
+                .ThenByDescending(row => row.LastRunTime)
+                .ThenBy(row => row.SourceId).ThenBy(row => row.CityId).ThenBy(row => row.TaskCode)
+                .ToList();
         }
 
         /// <summary>

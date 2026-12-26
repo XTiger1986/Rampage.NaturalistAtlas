@@ -115,6 +115,7 @@ namespace Rampage.NaturalistAtlas.Collection
                 PhotoLargeUrl = ReplaceSizeSegment(squareUrl, "large"),
                 License = MapLicense(dto.Photos[0].LicenseCode),
                 UserLogin = dto.User?.Login ?? string.Empty,
+                SourceUserId = dto.User?.Id is > 0 ? dto.User.Id.Value.ToString(CultureInfo.InvariantCulture) : null,
                 RecordBasis = RecordBasis.HumanObservation,
                 DatasetKey = null,
                 DatasetTitle = null,

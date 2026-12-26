@@ -122,6 +122,10 @@ namespace Rampage.NaturalistAtlas.Model.Po
         [FieldMapping(ColumnName = "user_login")]
         public string? UserLogin { get; set; }
 
+        /// <summary>Stable source account id, never derived from display names or bylines.</summary>
+        [FieldMapping(ColumnName = "source_user_id")]
+        public string? SourceUserId { get; set; }
+
         /// <summary>
         /// 记录类型(可空:0=人类观察,1=机器观察,2=标本) / Record basis (nullable: 0=human, 1=machine, 2=specimen)
         /// </summary>

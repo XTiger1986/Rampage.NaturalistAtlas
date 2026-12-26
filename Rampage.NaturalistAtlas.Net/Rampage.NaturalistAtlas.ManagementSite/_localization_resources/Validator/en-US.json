@@ -52,11 +52,12 @@
   "CityInput.InatPlaceId.IntegerRange": "iNaturalist place id must be at least {1}",
 
   "HandleReportInput.ReportId.Required": "Report id is required",
+  "HandleReportInput.Hide.Required": "Choose how to resolve this report",
   "HandleReportInput.Remark.StringLength": "Remark cannot exceed {1} characters",
   "ObservationStatusInput.ObservationId.Required": "Observation id is required",
   "ObservationStatusInput.Status.Required": "Please choose an observation status",
-  "HideByAuthorInput.UserLogin.NotWhiteSpaceString": "Observer name cannot be blank",
-  "HideByAuthorInput.UserLogin.StringLength": "Observer name must be {1}-{2} characters long",
+  "HideByAuthorInput.BatchId.NotWhiteSpaceString": "Preview this batch first",
+  "HideByAuthorInput.SourceUserId.NotWhiteSpaceString": "Confirm the source account ID",
 
   "CountryInput.Code.NotWhiteSpaceString": "Country code cannot be blank",
   "CountryInput.Code.StringLength": "Country code must be {2} characters (ISO 3166-1 alpha-2)",

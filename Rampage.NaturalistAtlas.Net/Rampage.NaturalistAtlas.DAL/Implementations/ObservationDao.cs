@@ -57,6 +57,7 @@ namespace Rampage.NaturalistAtlas.DAL
             ("photo_large_url", r => r.PhotoLargeUrl),
             ("license", r => (short)r.License),
             ("user_login", r => r.UserLogin),
+            ("source_user_id", r => r.SourceUserId),
             ("record_basis", r => r.RecordBasis.HasValue ? (short)r.RecordBasis.Value : null),
             ("dataset_key", r => r.DatasetKey),
             ("dataset_title", r => r.DatasetTitle),
@@ -69,15 +70,15 @@ namespace Rampage.NaturalistAtlas.DAL
         };
 
         /// <summary>
-        /// DO UPDATE 覆盖的业务列：status/create_time 与身份列不覆盖（不冲掉运营隐藏与源站已删除态）
-        /// Business columns overwritten by DO UPDATE: status/create_time and identity columns excluded (never clobber operator-hidden or source-deleted state)
+        /// 冲突比较和更新共用源站业务列。本站时间、身份、归属城市和运营状态不参与比较。
+        /// Shared source columns for comparison and update. Site timestamps, keys, original city and moderation are excluded.
         /// </summary>
-        private static readonly string[] UPSERT_UPDATE_COLUMNS =
+        private static readonly string[] UPSERT_BUSINESS_COLUMNS =
         {
             "taxon_id", "iconic_taxon", "quality_grade", "observed_on", "observed_at", "lng", "lat",
             "positional_accuracy", "geoprivacy", "photo_square_url", "photo_medium_url", "photo_large_url",
             "license", "user_login", "record_basis", "dataset_key", "dataset_title", "identifications_count",
-            "source_created_at", "source_updated_at", "update_time"
+            "source_user_id", "source_created_at", "source_updated_at"
         };
 
         private const int UPSERT_SQL_BATCH_SIZE = 200;
@@ -159,7 +160,7 @@ namespace Rampage.NaturalistAtlas.DAL
         public List<DashboardTrendRowDto> GetSyncFailureTrendList(DateTime from)
         {
             return DatabaseClient.SelectList<DashboardTrendRowDto>(
-                "SELECT to_char(start_time, 'YYYY-MM-DD') AS Label, COUNT(*) AS Value FROM sync_log WHERE status NOT IN (0, 1) AND start_time >= @From GROUP BY 1 ORDER BY 1",
+                "SELECT to_char(start_time, 'YYYY-MM-DD') AS Label, COUNT(*) AS Value FROM sync_log WHERE status IN (2, 3) AND start_time >= @From GROUP BY 1 ORDER BY 1",
                 new { From = from });
         }
 
@@ -181,9 +182,19 @@ namespace Rampage.NaturalistAtlas.DAL
             }
 
             string columnList = string.Join(", ", UPSERT_COLUMNS.Select(c => c.Column));
-            string conflictSet = string.Join(", ", UPSERT_UPDATE_COLUMNS.Select(c => $"{c} = EXCLUDED.{c}"));
+            string conflictSet = string.Join(", ", UPSERT_BUSINESS_COLUMNS.Select(c => $"{c} = EXCLUDED.{c}"));
+            string current = string.Join(", ", UPSERT_BUSINESS_COLUMNS.Select(c => $"observation.{c}"));
+            string incoming = string.Join(", ", UPSERT_BUSINESS_COLUMNS.Select(c => $"EXCLUDED.{c}"));
             string sqlPrefix = $"INSERT INTO observation ({columnList}) VALUES ";
-            string sqlSuffix = $" ON CONFLICT (source, source_observation_id) DO UPDATE SET {conflictSet} RETURNING (xmax = 0) AS IsInsert";
+            // Synchronize source changes for hidden observations without undoing moderation.
+            // Withdrawn rows stay read-only, including their privacy settings.
+            string sqlSuffix = $"""
+                 ON CONFLICT (source, source_observation_id) DO UPDATE
+                 SET {conflictSet}, update_time = EXCLUDED.update_time
+                 WHERE observation.status IN (0, 1)
+                   AND ROW({current}) IS DISTINCT FROM ROW({incoming})
+                 RETURNING (xmax = 0) AS IsInsert
+                """;
 
             for (int start = 0; start < rows.Count; start += UPSERT_SQL_BATCH_SIZE)
             {
@@ -207,6 +218,8 @@ namespace Rampage.NaturalistAtlas.DAL
                 int inserted = flags.Count(f => f.IsInsert);
                 result.Insert += inserted;
                 result.Update += flags.Count - inserted;
+                // PostgreSQL omits conflicts skipped by the DO UPDATE WHERE condition from RETURNING.
+                result.Unchanged += batch.Count - flags.Count;
             }
             return result;
         }
@@ -215,30 +228,16 @@ namespace Rampage.NaturalistAtlas.DAL
         public List<string> GetRandomSampleIdsList(AtlasSource source, int cityId, int count)
         {
             return DatabaseClient.SelectList<StringRow>(
-                "SELECT source_observation_id AS Value FROM observation WHERE source = @Source AND city_id = @CityId AND status = 0 ORDER BY random() LIMIT @Count",
+                "SELECT source_observation_id AS Value FROM observation WHERE source = @Source AND city_id = @CityId AND status IN (0,1) ORDER BY random() LIMIT @Count",
                 new { Source = (short)source, CityId = cityId, Count = count })
                 .FindAll(r => !string.IsNullOrEmpty(r.Value))
                 .ConvertAll(r => r.Value!);
         }
 
         /// <inheritdoc/>
-        public int UpdateHiddenByAuthor(string userLogin, DateTime now)
-        {
-            return DatabaseClient.Execute(
-                "UPDATE observation SET status = 1, update_time = @Now WHERE user_login = @UserLogin AND status = 0",
-                new { UserLogin = userLogin, Now = now });
-        }
-
-        /// <inheritdoc/>
         public int UpdateSourceDeleted(AtlasSource source, List<string> sourceObservationIds)
         {
-            if (sourceObservationIds.Count == 0)
-            {
-                return 0;
-            }
-            return DatabaseClient.Execute(
-                "UPDATE observation SET status = 2, update_time = @UpdateTime WHERE source = @Source AND source_observation_id = ANY(@Ids) AND status = 0",
-                new { UpdateTime = DateTime.UtcNow, Source = (short)source, Ids = sourceObservationIds.ToArray() });
+            return WithdrawSourceObservations(source, sourceObservationIds, "deleted");
         }
     }
 }

@@ -6,6 +6,7 @@ using Rampage.ExceptionExtensions;
 using Rampage.Management;
 using Rampage.Management.Permission;
 using Rampage.NaturalistAtlas.BLL;
+using Rampage.NaturalistAtlas.ManagementSite.InternalApi;
 using Rampage.NaturalistAtlas.Model.Dto;
 using Rampage.NaturalistAtlas.Model.Filter;
 using Rampage.Web.Component;
@@ -39,6 +40,13 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
             // 排序档位（白名单在服务层校验，非法值回落默认入库新→旧）
             string sort = Get<string>("Sort") ?? "create_desc";
             ViewBag.Sort = sort;
+            ViewBag.CanModerate = CanOperate(nameof(ObservationApiController.QueryObservationStatus));
+            ViewBag.CanHideAuthor = CanOperate(nameof(ObservationApiController.QueryPreviewAuthorHide))
+                && CanOperate(nameof(ObservationApiController.QueryHideByAuthor));
+            ViewBag.CanHideSelected = CanOperate(nameof(ObservationApiController.QueryPreviewSelectedHide))
+                && CanOperate(nameof(ObservationApiController.QueryHideSelected));
+            ViewBag.AuthorHides = CanOperate(nameof(ObservationApiController.QueryUndoAuthorHide))
+                ? ObservationService.GetActiveAuthorHides(CurrentAdmin!.Id) : new List<AuthorHideBatchDto>();
 
             // 城市下拉（全量含停用，「城市（国家）」消歧义；见 WebLogicUtility.BuildCityOptions）
             ViewBag.CityList = Internal.WebLogicUtility.BuildCityOptions(CityService);
@@ -61,6 +69,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
         [PermissionAction(Title = "观察数据详情", Type = PermissionActionType.Query, Resource = "ObservationManagement")]
         public IActionResult Observation_Detail()
         {
+            ViewBag.CanModerate = CanOperate(nameof(ObservationApiController.QueryObservationStatus));
             string observationId = Get<string>("ObservationId")!;
             ObservationDetailDto? item = ObservationService.GetObservationDetail(observationId);
             if (item == null)
@@ -69,6 +78,9 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
             }
             return VW(item);
         }
+
+        private bool CanOperate(string action) => CurrentAdmin!.IsMaster || AuthorizedActionList?.Any(
+            a => a.Resource == "ObservationOperation" && a.ActionName == action) == true;
 
     }
 }

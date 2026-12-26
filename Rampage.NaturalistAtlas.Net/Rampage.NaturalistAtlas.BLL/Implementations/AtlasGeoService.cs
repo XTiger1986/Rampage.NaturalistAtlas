@@ -28,6 +28,25 @@ namespace Rampage.NaturalistAtlas.BLL
         [Auto]
         protected IProvinceDao ProvinceDao = default!;
 
+        [Auto]
+        protected IObservationDao ObservationDao = default!;
+
+        [Auto]
+        protected ISettingService SettingService = default!;
+
+        public PublicStateDto GetPublicState()
+        {
+            // Do not let the long-lived collector settings cache delay TTL/default-city edits.
+            var setting = HandleWebCache(() => SettingService.GetSetting<Model.Dto.GeneralSetting>(),
+                "NaturalistAtlas:Public:Settings", 10) ?? new Model.Dto.GeneralSetting();
+            return new PublicStateDto
+            {
+                Version = ObservationDao.GetVisibilityGeneration().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                HiddenObservationCacheTtlSeconds = Math.Clamp(setting.HiddenObservationCacheTtlSeconds, 30, 300),
+                DefaultCityId = setting.DefaultCityId
+            };
+        }
+
 
         /// <inheritdoc/>
         public List<CityItemDto> GetCityList()

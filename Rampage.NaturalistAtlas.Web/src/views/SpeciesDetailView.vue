@@ -26,7 +26,7 @@ import { bestWindow } from '@/utils/emergence'
 import { monthShort, tenDayLabel } from '@/utils/format'
 import type { EmergenceMode } from '@/api/types'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const city = useCityStore()
 
@@ -146,7 +146,7 @@ watch(
               <span v-if="i > 0" class="mx-0.5">›</span>
               <span :title="a.scientificName ?? ''">
                 <span class="text-ink-2">{{ t(`taxonRank.${RANK_KEYS[a.rank] ?? 'unknown'}`) }}</span>
-                {{ a.commonNameCn || (locale === 'en-US' ? a.commonNameEn : null) || a.scientificName }}
+                {{ speciesName(a) }}
               </span>
             </template>
           </nav>
@@ -162,7 +162,7 @@ watch(
 
           <!-- 全年节奏 / Year-round rhythm -->
           <section>
-            <div class="mb-1 flex items-center justify-between">
+            <div class="mb-1 flex flex-wrap items-center justify-between gap-1">
               <h2 class="font-display text-sm font-semibold text-ink">{{ t('species.rhythm') }}</h2>
               <NRadioGroup v-model:value="mode" size="small">
                 <NRadioButton value="detail">{{ t('phenology.detailMode') }}</NRadioButton>
@@ -207,10 +207,10 @@ watch(
                   <div class="truncate text-xs font-semibold text-ink">{{ speciesName(s) }}</div>
                   <div class="text-[10px] text-ink-3 tabular">{{ formatNumber(s.recordCount) }} {{ t('common.records') }}</div>
                   <LicenseBadge
-                    v-if="(s.photoMediumUrl ?? s.photoSquareUrl) && s.photoLicense != null"
+                    v-if="s.photoMediumUrl ?? s.photoSquareUrl"
                     :license="s.photoLicense"
                     :user-login="s.photoUserLogin"
-                    compact
+                    plain
                   />
                 </div>
               </RouterLink>

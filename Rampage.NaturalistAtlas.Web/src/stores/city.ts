@@ -44,8 +44,11 @@ function mk(id: number, name: string, nameEn: string, slug: string, bbox: BBox):
 export const useCityStore = defineStore('city', () => {
   /** 可选城市列表 / Selectable city list */
   const cities = ref<CityItem[]>(FALLBACK_CITIES)
-  /** 当前城市 slug / Current city slug */
-  const currentSlug = ref<string>('beijing')
+  // 保留分享链接中的城市，直到上线目录与默认城市都已返回。
+  const requestedSlug = ref<string>()
+  const defaultCityId = ref<number | null>(null)
+  const loading = ref(false)
+  let pending: Promise<void> | undefined
   /** 是否离线（后端未连接） / Whether offline (backend unreachable) */
   const offline = ref(true)
   /** 是否已完成加载 / Whether loading has finished */
@@ -53,23 +56,39 @@ export const useCityStore = defineStore('city', () => {
 
   /** 当前城市 / Current city */
   const current = computed<CityItem>(
-    () => cities.value.find((c) => c.slug === currentSlug.value) ?? cities.value[0]!
+    () => cities.value.find((c) => c.slug === requestedSlug.value)
+      ?? cities.value.find((c) => c.id === defaultCityId.value)
+      ?? cities.value[0]!
   )
+  const currentSlug = computed(() => current.value.slug)
+  const urlSlug = computed(() => offline.value || defaultCityId.value === null ? requestedSlug.value : currentSlug.value)
+
+  function setDefaultCityId(id: number): void {
+    defaultCityId.value = id
+  }
 
   /** 当前城市 id（离线时为负数） / Current city id (negative when offline) */
   const currentId = computed(() => current.value.id)
 
   /** 拉取城市列表（应用启动时调用一次） / Fetch the city list (called once at app startup) */
-  async function load(): Promise<void> {
+  function load(): Promise<void> {
+    if (pending) return pending
+    loading.value = true
+    pending = loadDirectory().finally(() => {
+      pending = undefined
+      loading.value = false
+    })
+    return pending
+  }
+
+  async function loadDirectory(): Promise<void> {
     try {
       const list = await geoApi.cities()
       if (list.length > 0) {
         cities.value = list
         offline.value = false
-        // 当前 slug 不在列表中时回落第一个城市 / Fall back to the first city when the current slug is not in the list
-        if (!list.some((c) => c.slug === currentSlug.value)) {
-          currentSlug.value = list[0]!.slug
-        }
+      } else {
+        offline.value = true
       }
     } catch {
       offline.value = true
@@ -81,9 +100,9 @@ export const useCityStore = defineStore('city', () => {
   /** 切换城市 / Switch the city */
   function setCity(slug: string): void {
     if (cities.value.some((c) => c.slug === slug)) {
-      currentSlug.value = slug
+      requestedSlug.value = slug
     }
   }
 
-  return { cities, currentSlug, current, currentId, offline, loaded, load, setCity }
+  return { cities, currentSlug, current, currentId, offline, loaded, loading, load, setCity, requestedSlug, urlSlug, setDefaultCityId }
 })

@@ -18,6 +18,8 @@ namespace Rampage.NaturalistAtlas.BLL
     /// </summary>
     public interface ICityService : ISuperService<City, ICityDao>
     {
+        List<AdminCityOptionDto> GetAdminCityOptions();
+
         /// <summary>
         /// 分页查询城市列表（附国家/省名字典） / Query the paged city list with country / province dictionaries
         /// </summary>

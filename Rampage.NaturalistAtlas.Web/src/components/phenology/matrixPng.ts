@@ -7,11 +7,12 @@
 import type { PhenologyRow } from '@/api/types'
 import { taxonColor } from '@/theme/taxonPalette'
 import type { ThemeId } from '@/theme/themes'
+import { speciesName } from '@/utils/format'
 
 /** 布局常量（逻辑像素，绘制统一 ×2） / Layout constants (logical px; drawing scales ×2 uniformly) */
 const L = {
   padX: 16,
-  padTop: 54,
+  padTop: 68,
   padBottom: 30,
   nameW: 170,
   cell: 22,
@@ -29,7 +30,7 @@ export function exportMatrixPng(
   opts: { title: string; caliberText: string; theme: ThemeId; filename: string }
 ): void {
   const n = rows.length
-  const width = L.padX * 2 + L.nameW + 12 * (L.cell + L.cellGap)
+  const width = L.padX * 2 + L.nameW + 12 * (L.cell + L.cellGap) + 48
   const height = L.padTop + n * L.rowH + L.padBottom
   const scale = 2
 
@@ -55,7 +56,7 @@ export function exportMatrixPng(
   ctx.fillText(opts.title, L.padX, 26)
   ctx.fillStyle = ink3
   ctx.font = `${L.fontSizeFoot}px sans-serif`
-  ctx.fillText(opts.caliberText, L.padX, 42)
+  ctx.fillText(opts.caliberText, L.padX, 42, width - 2 * L.padX)
 
   // 列头 1~12 / Column headers 1–12
   ctx.font = `${L.fontSizeHead}px sans-serif`
@@ -74,7 +75,7 @@ export function exportMatrixPng(
     // 行头物种名（超长截断） / Row-leading species name (truncated when too long)
     ctx.fillStyle = ink
     ctx.font = `${L.fontSizeRow}px sans-serif`
-    const name = r.commonNameCn || r.scientificName || '—'
+    const name = speciesName(r)
     ctx.fillText(truncate(ctx, name, L.nameW - 14), L.padX, y + 15)
 
     const max = Math.max(1, ...r.counts)
@@ -90,7 +91,7 @@ export function exportMatrixPng(
     // 行尾总量 / Row-trailing total
     ctx.fillStyle = ink3
     ctx.textAlign = 'right'
-    ctx.fillText(String(r.total), L.padX + L.nameW + 12 * (L.cell + L.cellGap) - L.cellGap, y + 15)
+    ctx.fillText(String(r.total), width - L.padX, y + 15)
     ctx.textAlign = 'left'
   })
 

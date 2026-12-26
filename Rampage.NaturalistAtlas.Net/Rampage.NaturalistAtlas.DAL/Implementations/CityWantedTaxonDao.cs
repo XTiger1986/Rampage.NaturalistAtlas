@@ -34,7 +34,7 @@ namespace Rampage.NaturalistAtlas.DAL
                         {
                             values.Append(", ");
                         }
-                        values.Append($"(@i{i}, @CityId, @s{i}, @t{i}, @r{i}, @n{i}, @cn{i}, @ce{i}, @ic{i}, @ct{i}, @ps{i}, @pm{i}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+                        values.Append($"(@i{i}, @CityId, @s{i}, @t{i}, @r{i}, @n{i}, @cn{i}, @ce{i}, @ic{i}, @ct{i}, @ps{i}, @pm{i}, @pl{i}, @known{i}, @attr{i}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
                         CityWantedTaxon row = batch[i];
                         param[$"i{i}"] = row.Id;
                         param[$"s{i}"] = row.Source;
@@ -47,9 +47,12 @@ namespace Rampage.NaturalistAtlas.DAL
                         param[$"ct{i}"] = row.NearbyCount;
                         param[$"ps{i}"] = row.PhotoSquareUrl ?? string.Empty;
                         param[$"pm{i}"] = row.PhotoMediumUrl ?? string.Empty;
+                        param[$"pl{i}"] = row.PhotoLicense;
+                        param[$"known{i}"] = row.PhotoLicenseKnown;
+                        param[$"attr{i}"] = row.PhotoAttribution;
                     }
                     string sql =
-                        "INSERT INTO city_wanted_taxon (id, city_id, source, source_taxon_id, rank, scientific_name, common_name_cn, common_name_en, iconic_taxon, nearby_count, photo_square_url, photo_medium_url, create_time, update_time) VALUES " +
+                        "INSERT INTO city_wanted_taxon (id, city_id, source, source_taxon_id, rank, scientific_name, common_name_cn, common_name_en, iconic_taxon, nearby_count, photo_square_url, photo_medium_url, photo_license, photo_license_known, photo_attribution, create_time, update_time) VALUES " +
                         values.ToString();
                     written += DatabaseClient.Execute(sql, param);
                 }
@@ -72,7 +75,8 @@ namespace Rampage.NaturalistAtlas.DAL
                 $" NULLIF(common_name_cn, '') AS CommonNameCn, NULLIF(common_name_en, '') AS CommonNameEn," +
                 $" iconic_taxon AS IconicTaxon, nearby_count AS NearbyCount," +
                 $" NULLIF(photo_square_url, '') AS PhotoSquareUrl, NULLIF(photo_medium_url, '') AS PhotoMediumUrl," +
-                $" photo_license AS PhotoLicense" +
+                $" CASE WHEN photo_license_known OR photo_license <> 0 THEN photo_license END AS PhotoLicense," +
+                $" NULLIF(photo_attribution, '') AS PhotoAttribution" +
                 $" FROM city_wanted_taxon WHERE city_id = @CityId{iconicWhere}" +
                 $" ORDER BY nearby_count DESC, source_taxon_id LIMIT @Limit",
                 new { CityId = cityId, Limit = limit });

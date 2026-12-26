@@ -62,6 +62,7 @@ namespace Rampage.NaturalistAtlas.BLL
                     ObserverCount = baseRow.Observers,
                     MonthObservation = baseRow.MonthCount,
                     NewestSourceCreatedAt = baseRow.Newest,
+                    LastSuccessfulSyncAt = baseRow.LastSync,
                     // 近 12 个月趋势（含当月；BLL 补 0 月桶）
                     // 12-month trend (including this month; zero months filled by the BLL)
                     Monthly12 = FillMonthly12(ObservationDao.GetMonthly12List(cityId, qualityList, monthStart.AddMonths(-11)), monthStart),
@@ -71,7 +72,7 @@ namespace Rampage.NaturalistAtlas.BLL
                     // Rising stars always count research grade (independent of the toggle) to avoid false positives from needs_id rows
                     RisingStars = ObservationDao.GetRisingStarsList(cityId, monthStart, RISING_STAR_THRESHOLD, RISING_STAR_LIMIT)
                 };
-            }, CACHE_KEY_OVERVIEW_TPL, OVERVIEW_CACHE_SECONDS, cityId, researchOnly ? 1 : 0);
+            }, CACHE_KEY_OVERVIEW_TPL + ":v" + ObservationDao.GetVisibilityGeneration(), OVERVIEW_CACHE_SECONDS, cityId, researchOnly ? 1 : 0);
         }
 
         /// <summary>

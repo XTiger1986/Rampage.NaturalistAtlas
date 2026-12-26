@@ -1,23 +1,28 @@
 using Rampage.NaturalistAtlas.Model.Enums;
-using System;
 
 namespace Rampage.NaturalistAtlas.Collector.Jobs
 {
-    /// <summary>
-    /// 历史回补作业（10 分钟节拍）：每次跑一个时间窗切片（config 存进度断点续采），完成态 no-op
-    /// Historical backfill job (10-minute cadence): one time-window slice per run
-    /// (progress persisted in config for resumption); a no-op once done
-    /// </summary>
-    public class BackfillJob : CollectorJobBase
+    /// <summary>历史回补，批量筛选待处理城市，每城推进一个切片。每个来源由独立调度实例在自己的服务作用域中执行。</summary>
+    public abstract class BackfillJob : CollectorJobBase
     {
-        /// <inheritdoc/>
+        protected abstract AtlasSource Source { get; }
+
         protected override void ExecuteJob()
         {
-            foreach (int cityId in GetCollectionCityIds())
+            foreach (int cityId in CollectionService.GetPendingBackfillCityIds(Source, GetCollectionCityIds()))
             {
-                CollectionService.RunBackfillSliceAsync(AtlasSource.INaturalist, cityId).GetAwaiter().GetResult();
-                CollectionService.RunBackfillSliceAsync(AtlasSource.Gbif, cityId).GetAwaiter().GetResult();
+                CollectionService.RunBackfillSliceAsync(Source, cityId).GetAwaiter().GetResult();
             }
         }
+    }
+
+    public sealed class InatBackfillJob : BackfillJob
+    {
+        protected override AtlasSource Source => AtlasSource.INaturalist;
+    }
+
+    public sealed class GbifBackfillJob : BackfillJob
+    {
+        protected override AtlasSource Source => AtlasSource.Gbif;
     }
 }

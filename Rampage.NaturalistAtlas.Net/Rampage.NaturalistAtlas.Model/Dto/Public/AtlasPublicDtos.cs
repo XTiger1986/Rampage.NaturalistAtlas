@@ -257,8 +257,10 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
         public string? PhotoSquareUrl { get; set; }
         /// <summary>代表图中图 / Representative medium photo</summary>
         public string? PhotoMediumUrl { get; set; }
-        /// <summary>代表图授权协议（版权署名用；源站 wanted 照片无作者名，仅协议）/ Representative photo license (for attribution; the wanted endpoint exposes no author, license only)</summary>
-        public short PhotoLicense { get; set; }
+        /// <summary>代表图授权协议，未确认时为空</summary>
+        public short? PhotoLicense { get; set; }
+        /// <summary>源站提供的原始署名文本</summary>
+        public string? PhotoAttribution { get; set; }
     }
 
     #endregion
@@ -388,6 +390,10 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
     /// </summary>
     public class EmergenceRowDto
     {
+        public string? CoverageFrom { get; set; }
+        public string? CoverageTo { get; set; }
+        public string? ResearchFrom { get; set; }
+        public string? ResearchTo { get; set; }
         /// <summary>序号（旬 1~36 / 月 1~12）/ Index</summary>
         public int Idx { get; set; }
         /// <summary>记录数 / Record count</summary>
@@ -414,6 +420,13 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
     /// </summary>
     public class EmergenceResultDto
     {
+        /// <summary>实际数据来源。inatHistogram 表示 iNat 历史，local 表示本站统计。</summary>
+        public string DataSource { get; set; } = "local";
+        /// <summary>有记录的首尾月份（YYYY-MM），无法判断时为空。</summary>
+        public string? CoverageFrom { get; set; }
+        public string? CoverageTo { get; set; }
+        /// <summary>history 请求改用本站数据的原因，researchOnly 或 noHistory。</summary>
+        public string? FallbackReason { get; set; }
         /// <summary>口径：detail（本站明细近两年）/ history（全历史）/ Mode</summary>
         public string Mode { get; set; } = "detail";
         /// <summary>粒度：tenDay / month / Unit</summary>
@@ -498,6 +511,7 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
         public long MonthCount { get; set; }
         /// <summary>最新源站发布时间 ISO 8601 / Newest source-created time</summary>
         public string? Newest { get; set; }
+        public string? LastSync { get; set; }
     }
 
     /// <summary>
@@ -562,6 +576,7 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
         public List<ObserverCountDto> TopObservers { get; set; } = new List<ObserverCountDto>();
         /// <summary>最新源站发布时间 ISO 8601 / Newest source-created time</summary>
         public string? NewestSourceCreatedAt { get; set; }
+        public string? LastSuccessfulSyncAt { get; set; }
     }
 
     #endregion

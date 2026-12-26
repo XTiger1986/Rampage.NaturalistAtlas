@@ -1,6 +1,6 @@
 @model ListViewData<SyncCursor, SyncCursorAdminFilter>
 @{
-    // 采集任务列表：水位与上次运行状态；「手动触发」按钮预留禁用（待采集端接入）
+    // 采集任务列表：水位与上次运行状态，并按来源、城市、任务定位日志。
     SuperViewInfo viewInfo = ViewBag.ViewInfo;
     TimeZoneInfo ctz = viewInfo.ClientTimeZone!;
     LocalizationModule gl = viewInfo.GlobalLanguage;
@@ -8,6 +8,7 @@
     List<SyncCursor> dataList = Model!.DataList;
     DataPager DataPager = Model!.DataPager!;
     SyncCursorAdminFilter dataFilter = Model!.DataFilter;
+    string returnQuery = Uri.EscapeDataString(Context.Request.QueryString.Value ?? "");
     List<Rampage.NaturalistAtlas.ManagementSite.Models.CityOption> cityList = ViewBag.CityList ?? new List<Rampage.NaturalistAtlas.ManagementSite.Models.CityOption>();
     Dictionary<int, string> cityNameDict = ViewBag.CityNameDict ?? new Dictionary<int, string>();
     List<string> taskOptions = Rampage.NaturalistAtlas.Model.Enums.SyncTaskCodes.All.ToList();
@@ -28,7 +29,7 @@
     <div class="sp-panel__bd">
         <div class="setting-hint">
             <i class="fa-solid fa-circle-info me-1"></i>
-            任务由采集端（Collector）按计划执行；此处展示水位与运行状态，可调整任务参数。手动触发将在采集端接入后开放。
+            任务由采集端按计划执行。可查看每个任务的参数和对应的运行日志。
         </div>
 
         <form class="sp-toolbar" action="~/Sync/Task_List" method="get">
@@ -38,6 +39,7 @@
                          model='new EnumSelector<AtlasSource> { FormItemId = "seltSource", FormItemName = "Source", Css = "form-select", Style = "width:130px", DefaultText = "全部来源", DefaultValue = "", SelectedValue = dataFilter.Source }' />
                 <select name="CityId" class="form-select" style="width:120px">
                     <option value="">全部城市</option>
+                    <option value="0" selected="@(dataFilter.CityId == 0)">全局任务</option>
                     @foreach (var city in cityList)
                     {
                         <option value="@city.Id" selected="@(dataFilter.CityId == city.Id)">@city.DisplayName</option>
@@ -78,9 +80,9 @@
                         <tr id="trDataItem_@(item.Id)">
                             <td>@item.Id</td>
                             <td>@EnumReader.GetText(item.Source)</td>
-                            <td>@(cityNameDict.TryGetValue(item.CityId, out string? cityName) ? cityName : item.CityId.ToString())</td>
+                            <td>@(item.CityId == 0 ? "全局任务" : cityNameDict.GetValueOrDefault(item.CityId, item.CityId.ToString()))</td>
                             <td><code class="sp-mono" title="@item.Task">@SyncTaskCodes.LabelOf(item.Task)</code></td>
-                            <td>@(item.Watermark.HasValue ? DateTimeTool.UtcToLocal(item.Watermark.Value, ctz).ToCommonString() : "未开始")</td>
+                            <td>@(item.Task != SyncTaskCodes.Increment ? "—" : item.Watermark.HasValue ? DateTimeTool.UtcToLocal(item.Watermark.Value, ctz).ToCommonString() : "未开始")</td>
                             <td>
                                 <div>
                                     <span class="badge @(item.LastRunStatus == CursorRunStatus.Success ? "bg-success" : (item.LastRunStatus == CursorRunStatus.Failed ? "bg-danger" : (item.LastRunStatus == CursorRunStatus.CircuitSkipped ? "bg-secondary" : "bg-warning")))">@EnumReader.GetText(item.LastRunStatus)</span>
@@ -89,13 +91,13 @@
                             </td>
                             <td style="max-width:280px" class="small">@(string.IsNullOrWhiteSpace(item.LastRunMessage) ? "-" : item.LastRunMessage)</td>
                             <td class="text-nowrap">
-                                <a href="~/Sync/Task_Edit?Id=@(item.Id)" class="btn btn-sm btn-info">
+                                <a href="~/Sync/Task_Edit?Id=@(item.Id)&amp;returnQuery=@returnQuery" class="btn btn-sm btn-info">
                                     <i class="fa-solid fa-sliders me-1"></i>参数
                                 </a>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" disabled
-                                        title="待采集端（Collector）接入触发机制后开放">
-                                    <i class="fa-solid fa-play me-1"></i>触发
-                                </button>
+                                <a class="btn btn-sm btn-outline-secondary"
+                                   href="~/Sync/Log_List?Source=@((int)item.Source)&amp;CityId=@item.CityId&amp;Task=@item.Task">
+                                    <i class="fa-solid fa-scroll me-1"></i>日志
+                                </a>
                             </td>
                         </tr>
                     }

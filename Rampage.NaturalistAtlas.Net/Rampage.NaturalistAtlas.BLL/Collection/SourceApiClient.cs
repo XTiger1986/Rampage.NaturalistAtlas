@@ -1,6 +1,7 @@
 using Rampage.RateLimit;
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -48,6 +49,19 @@ namespace Rampage.NaturalistAtlas.Collection
         private readonly string _rateKey;
         private readonly int _ratePerMinute;
         private readonly int _timeoutSeconds;
+
+        /// <summary>失败的 HTTP 尝试次数，含重试成功前的失败。</summary>
+        public int RequestFailCount { get; private set; }
+
+        /// <summary>请求配额和失败退避的实际累计等待时间。</summary>
+        public long RateWaitMs { get; private set; }
+
+        private async Task DelayAsync(int milliseconds)
+        {
+            long start = Stopwatch.GetTimestamp();
+            await Task.Delay(milliseconds);
+            RateWaitMs += (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
 
         /// <summary>已发出的 HTTP 请求次数（含重试，供 sync_log.request_count）/ HTTP requests sent, retries included (feeds sync_log.request_count)</summary>
         public int RequestCount
@@ -104,61 +118,41 @@ namespace Rampage.NaturalistAtlas.Collection
                 request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
                 request.Headers.TryAddWithoutValidation("Accept", "application/json");
 
-                HttpResponseMessage? response = null;
+                int? retryDelay = null;
                 try
                 {
-                    response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-                }
-                catch (Exception ex)
-                {
-                    lastError = ex;
-                    response?.Dispose();
-                    if (attempt < MAX_ATTEMPTS)
+                    // ResponseHeadersRead 不会给正文读取设置超时。每次尝试使用同一个截止时间。
+                    using var timeout = new CancellationTokenSource(client.Timeout);
+                    using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                    if (allowNotFound && response.StatusCode == HttpStatusCode.NotFound)
                     {
-                        await Task.Delay(GetBackoffSeconds(attempt) * 1000);
-                        continue;
+                        return null;
                     }
-                    break;
-                }
-
-                using (response)
-                {
                     if ((int)response.StatusCode == 429 || (int)response.StatusCode >= 500)
                     {
                         lastError = new HttpRequestException($"HTTP {(int)response.StatusCode}");
-                        if (attempt < MAX_ATTEMPTS)
-                        {
-                            await Task.Delay(GetRetryAfterMs(response) ?? GetBackoffSeconds(attempt) * 1000);
-                            continue;
-                        }
-                        break;
+                        retryDelay = GetRetryAfterMs(response);
                     }
-                    if (!response.IsSuccessStatusCode)
+                    else
                     {
-                        if (allowNotFound && response.StatusCode == HttpStatusCode.NotFound)
+                        string json = await response.Content.ReadAsStringAsync(timeout.Token);
+                        if (!response.IsSuccessStatusCode)
                         {
-                            return null;
+                            RequestFailCount++;
+                            throw new SourceUnavailableException(_sourceName, $"HTTP {(int)response.StatusCode} {Truncate(json, 300)}");
                         }
-                        // 4xx（除 429/404豁免）为请求参数问题，重试无意义：直接失败
-                        string body = await response.Content.ReadAsStringAsync();
-                        throw new SourceUnavailableException(_sourceName, $"HTTP {(int)response.StatusCode} {Truncate(body, 300)}");
+                        return JsonSerializer.Deserialize<T>(json)
+                            ?? throw new JsonException("Unexpected null response from source");
                     }
-                    string json = await response.Content.ReadAsStringAsync();
-                    try
-                    {
-                        return JsonSerializer.Deserialize<T>(json);
-                    }
-                    catch (JsonException ex)
-                    {
-                        // 响应体形态漂移也按源站不稳处理（本周期跳过该源）
-                        lastError = ex;
-                        if (attempt < MAX_ATTEMPTS)
-                        {
-                            await Task.Delay(GetBackoffSeconds(attempt) * 1000);
-                            continue;
-                        }
-                        break;
-                    }
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException)
+                {
+                    lastError = ex;
+                }
+                RequestFailCount++;
+                if (attempt < MAX_ATTEMPTS)
+                {
+                    await DelayAsync(retryDelay ?? GetBackoffSeconds(attempt) * 1000);
                 }
             }
             throw new SourceUnavailableException(_sourceName, "重试额度耗尽 / retry budget exhausted", lastError);
@@ -215,7 +209,7 @@ namespace Rampage.NaturalistAtlas.Collection
                 long waitMs = decision.ResetAtUnixMs - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (waitMs > 0)
                 {
-                    await Task.Delay((int)Math.Min(waitMs + 50, 61000));
+                    await DelayAsync((int)Math.Min(waitMs + 50, 61000));
                 }
                 decision = RATE_LIMITER.Limit(_rateKey, _ratePerMinute, TimeSpan.FromMinutes(1));
             }

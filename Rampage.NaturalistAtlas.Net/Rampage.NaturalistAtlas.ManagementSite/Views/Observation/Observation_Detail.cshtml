@@ -7,6 +7,7 @@
 
     ObservationDetailDto data = Model!;
     var obs = data.Observation;
+    bool canModerate = ViewBag.CanModerate;
     ViewBag.PageTitle = $"观察详情 - {obs.SourceObservationId}";
 }
 
@@ -18,13 +19,13 @@
     <partial name="~/Views/Shared/_BreadCrumb.cshtml" />
     <div class="sp-page-actions">
         <a class="btn btn-outline-secondary" href="~/Observation/Observation_List"><i class="fa-solid fa-arrow-left me-1"></i>返回列表</a>
-        @if (obs.Status == ObservationStatus.Normal)
+        @if (canModerate && obs.Status == ObservationStatus.Normal)
         {
             <button type="button" data-id="@obs.Id" data-status="1" data-action="obs-status" class="btn btn-warning">
                 <i class="fa-solid fa-eye-slash me-1"></i>隐藏
             </button>
         }
-        else if (obs.Status == ObservationStatus.Hidden)
+        else if (canModerate && obs.Status == ObservationStatus.Hidden)
         {
             <button type="button" data-id="@obs.Id" data-status="0" data-action="obs-status" class="btn btn-success">
                 <i class="fa-solid fa-eye me-1"></i>恢复
@@ -172,5 +173,5 @@
 </div>
 
 @section Foot {
-    <script src="~/assets/js/admin-observation.js?v=@AppInfo.ResVer"></script>
+    <script src="~/assets/js/admin-observation.js" asp-append-version="true"></script>
 }

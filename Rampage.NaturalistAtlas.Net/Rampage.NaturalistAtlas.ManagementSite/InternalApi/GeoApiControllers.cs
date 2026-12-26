@@ -12,12 +12,29 @@ using System;
 
 namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
 {
+    /// <summary>主站的城市选项也包含国家和省份名，三类档案变更均通知 WebApi 刷新。</summary>
+    public abstract class GeoAdminApiController : NaturalistAtlasManagementApiController
+    {
+        [Auto]
+        protected IMemoryCacheOperationService CacheOperations = default!;
+
+        protected R ExecuteGeoChange(Func<R> action)
+        {
+            R result = Execute(action);
+            if (result.IsSuccess)
+            {
+                CacheOperations.TryAddDeletionQueue(Common.CacheKeys.PUBLIC_PREFIX + "CityList", false);
+            }
+            return result;
+        }
+    }
+
     /// <summary>
     /// 国家管理接口：保存/启停/删除
     /// Country admin API: save / status / delete
     /// </summary>
     [Route("api/country")]
-    public class CountryApiController : NaturalistAtlasManagementApiController
+    public class CountryApiController : GeoAdminApiController
     {
         [Auto]
         protected ICountryService CountryService = default!;
@@ -32,7 +49,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("save")]
         public R QuerySaveCountry([FromForm][ValidAttribute] CountryInput input)
         {
-            return Execute(() => CountryService.SaveCountry(input));
+            return ExecuteGeoChange(() => CountryService.SaveCountry(input));
         }
 
         /// <summary>
@@ -44,7 +61,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("status")]
         public R QueryCountryStatus([FromForm][ValidAttribute] GeoStatusInput input)
         {
-            return Execute(() => CountryService.UpdateCountryStatus(input.Id, input.Status));
+            return ExecuteGeoChange(() => CountryService.UpdateCountryStatus(input.Id, input.Status));
         }
 
         /// <summary>
@@ -56,7 +73,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpDelete("delete/{countryId}")]
         public R QueryDeleteCountry(int countryId)
         {
-            return Execute(() => CountryService.DeleteCountry(countryId));
+            return ExecuteGeoChange(() => CountryService.DeleteCountry(countryId));
         }
     }
 
@@ -65,7 +82,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
     /// Province admin API: save / status / delete plus country-cascade query
     /// </summary>
     [Route("api/province")]
-    public class ProvinceApiController : NaturalistAtlasManagementApiController
+    public class ProvinceApiController : GeoAdminApiController
     {
         [Auto]
         protected IProvinceService ProvinceService = default!;
@@ -80,7 +97,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("save")]
         public R QuerySaveProvince([FromForm][ValidAttribute] ProvinceInput input)
         {
-            return Execute(() => ProvinceService.SaveProvince(input));
+            return ExecuteGeoChange(() => ProvinceService.SaveProvince(input));
         }
 
         /// <summary>
@@ -92,7 +109,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("status")]
         public R QueryProvinceStatus([FromForm][ValidAttribute] GeoStatusInput input)
         {
-            return Execute(() => ProvinceService.UpdateProvinceStatus(input.Id, input.Status));
+            return ExecuteGeoChange(() => ProvinceService.UpdateProvinceStatus(input.Id, input.Status));
         }
 
         /// <summary>
@@ -104,7 +121,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpDelete("delete/{provinceId}")]
         public R QueryDeleteProvince(int provinceId)
         {
-            return Execute(() => ProvinceService.DeleteProvince(provinceId));
+            return ExecuteGeoChange(() => ProvinceService.DeleteProvince(provinceId));
         }
 
         /// <summary>

@@ -19,3 +19,17 @@ export function normalizeViewportBounds(bounds: BBox | null): BBox | null {
   if (roundedEast - roundedWest >= 360) return [-180, south, 180, north]
   return [roundedWest, south, roundedEast > 180 ? Number((roundedEast - 360).toFixed(4)) : roundedEast, north]
 }
+
+/** Add a small clustering margin, without creating additional full-city requests. */
+export function pointViewport(bounds: BBox | null, city: BBox): string | undefined {
+  const viewport = normalizeViewportBounds(bounds)
+  if (!viewport) return
+  const [west, south, east, north] = viewport
+  const dx = (east - west + (west > east ? 360 : 0)) * 0.06
+  const dy = (north - south) * 0.06
+  const box = normalizeViewportBounds([west - dx, south - dy, east + (west > east ? 360 : 0) + dx, north + dy])
+  if (!box) return
+  if (box[0] <= box[2] && city[0] <= city[2] && box[0] <= city[0] && box[2] >= city[2] &&
+      box[1] <= city[1] && box[3] >= city[3]) return
+  return box.join(',')
+}

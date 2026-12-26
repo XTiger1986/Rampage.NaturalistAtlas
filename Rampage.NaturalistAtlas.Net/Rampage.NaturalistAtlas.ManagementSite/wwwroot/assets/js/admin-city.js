@@ -59,7 +59,36 @@
         });
     }
 
+    // 随编辑页一次性取得省份，避免级联请求乱序、失败或尚未完成时把原关联清空。
+    function bindProvinces(country, province, clearBox, confirmClear) {
+        var options = Array.from(province.options);
+        var original = province.dataset.selected || '';
+        var remembered = new Map([[province.dataset.country, original]]);
+        function refreshConfirmation() {
+            clearBox.hidden = !original || !!province.value;
+            confirmClear.checked = false;
+            confirmClear.required = !clearBox.hidden;
+        }
+        function fill() {
+            var filtered = options.filter(function (option) {
+                return !option.value || option.dataset.country === country.value;
+            });
+            province.replaceChildren.apply(province, filtered);
+            var selected = remembered.get(country.value);
+            province.value = filtered.some(function (o) { return o.value === selected; }) ? selected : '';
+            refreshConfirmation();
+        }
+        country.addEventListener('change', fill);
+        province.addEventListener('change', function () {
+            remembered.set(country.value, province.value);
+            refreshConfirmation();
+        });
+        fill();
+        return function () { return !original || !!province.value || confirmClear.checked; };
+    }
+
     global.CityPages = {
+        bindProvinces: bindProvinces,
         bindStatus: bindStatus,
         bindDelete: bindDelete
     };

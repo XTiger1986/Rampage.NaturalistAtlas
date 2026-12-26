@@ -276,6 +276,10 @@ namespace Rampage.NaturalistAtlas.BLL
             {
                 return R.Failure("指定的省份不存在");
             }
+            if (origin.CountryId != input.CountryId && CityDao.Count(c => c.ProvinceId == input.Id) > 0)
+            {
+                return R.Failure("该省份仍有下属城市，请先调整城市归属后再更换国家");
+            }
             origin.CountryId = input.CountryId;
             origin.Code = string.IsNullOrWhiteSpace(input.Code) ? null : input.Code;
             origin.Name = input.Name;
@@ -333,6 +337,13 @@ namespace Rampage.NaturalistAtlas.BLL
             List<Province> list = ProvinceDao.SelectList(p => p.CountryId == countryId && p.Status == CommonStatus.Enabled);
             list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCulture));
             return list;
+        }
+
+        public List<Province> GetCityProvinceOptions(int? currentId)
+        {
+            return ProvinceDao.SelectList(p => true)
+                .Where(p => p.Status == CommonStatus.Enabled || p.Id == currentId)
+                .OrderBy(p => p.Name).ThenBy(p => p.Id).ToList();
         }
     }
 }

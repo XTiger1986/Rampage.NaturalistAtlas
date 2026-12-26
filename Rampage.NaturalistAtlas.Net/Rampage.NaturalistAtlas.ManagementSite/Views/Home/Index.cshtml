@@ -14,7 +14,7 @@
 <div class="sp-home-hero">
     <h1><i class="fa-solid fa-leaf me-2"></i>自然地图志 · 管理控制台</h1>
     <p>自然探索观察数据的解读与治理入口 —— 口径城市：<strong id="dashCity">…</strong>；观察统计均取「正常展示」状态的记录。</p>
-    <p class="small text-muted mb-0">指标卡 / 类群构成 / 入库趋势 / 月度分布按口径城市过滤；城市排行、采集失败、举报趋势与同步健康度为全站口径。</p>
+    <p class="small text-muted mb-0">观察指标、类群构成、入库趋势和月度分布按口径城市统计。举报、城市排行、采集失败和同步健康度按全站统计。</p>
 </div>
 
 <div class="row g-3 sp-home-cards mb-3">
@@ -50,7 +50,7 @@
             <span class="dash-card__icon dash-card__icon--berry"><i class="fa-solid fa-flag"></i></span>
             <div>
                 <div class="dash-card__num" id="dashPendingReport">—</div>
-                <div class="dash-card__label">待处理举报</div>
+                <a href="~/Report/Report_List?Status=0" class="dash-card__label">全站待处理举报</a>
             </div>
         </div>
     </div>
@@ -154,20 +154,22 @@
         <div class="sp-panel h-100">
             <div class="sp-panel__hd">
                 <h2 class="sp-panel__title"><i class="fa-solid fa-cloud-arrow-down me-2"></i>同步健康度</h2>
+                <span id="dashHealthSummary" class="small text-muted"></span>
             </div>
             <div class="sp-panel__bd">
-                <div class="sp-table-wrap">
+                <div class="sp-table-wrap" style="max-height:360px;overflow:auto">
                     <table class="table table-hover sp-table">
                         <thead>
                             <tr>
-                                <th>任务</th>
+                                <th>来源 / 城市</th>
+                                <th>任务 / 日志</th>
                                 <th>上次状态</th>
                                 <th>上次运行</th>
                                 <th>摘要</th>
                             </tr>
                         </thead>
                         <tbody id="dashHealthBody">
-                            <tr><td colspan="4" class="sp-empty">加载中…</td></tr>
+                            <tr><td colspan="5" class="sp-empty">加载中…</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -178,5 +180,5 @@
 
 @section Foot {
     <script src="~/assets/vendor/chartjs4.4.9/chart.umd.min.js"></script>
-    <script src="~/assets/js/admin-dashboard.js?v=@AppInfo.ResVer"></script>
+    <script src="~/assets/js/admin-dashboard.js" asp-append-version="true"></script>
 }

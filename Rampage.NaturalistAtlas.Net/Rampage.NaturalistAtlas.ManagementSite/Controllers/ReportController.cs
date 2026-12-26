@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Rampage.Data;
 using Rampage.Data.Query;
@@ -11,6 +12,7 @@ using Rampage.NaturalistAtlas.Model.Filter;
 using Rampage.Web.Component;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
 {
@@ -38,6 +40,13 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
             filter.CreateTimeTo = IncludeEndOfDay(filter.CreateTimeTo);
 
             List<ReportRowDto> list = ReportService.GetReportPageList(filter, pagerInfo);
+            // 处理完最后一页的最后一张待处理工单时，退回仍有记录的页码。
+            if (pagerInfo.PageIndex > 1 && list.Count == 0 && pagerInfo.TotalPage < pagerInfo.PageIndex)
+            {
+                var query = QueryString.Create(Request.Query.Where(p => !p.Key.Equals("page", StringComparison.OrdinalIgnoreCase)));
+                int page = Math.Max(1, pagerInfo.TotalPage.GetValueOrDefault());
+                return LocalRedirect(Url.Content("~/Report/Report_List") + query.Add("page", page.ToString()));
+            }
 
             ListViewData<ReportRowDto, ReportAdminFilter> viewModel = new ListViewData<ReportRowDto, ReportAdminFilter>
             {

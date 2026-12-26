@@ -18,6 +18,21 @@ namespace Rampage.NaturalistAtlas.WebApi.InternalApi
         [Auto]
         protected IAtlasGeoService AtlasGeoService = default!;
 
+        [HttpGet("public-state")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public R<PublicStateDto> QueryPublicState()
+        {
+            try
+            {
+                return R<PublicStateDto>.Success(AtlasGeoService.GetPublicState());
+            }
+            catch (Exception ex)
+            {
+                LogError(ex);
+                return R<PublicStateDto>.Failure(UNEXPECTED_FAILURE_MESSAGE);
+            }
+        }
+
 
         /// <summary>
         /// 已启用城市列表（城市切换器、默认视野）/ Enabled cities (city switcher and initial viewport)

@@ -77,6 +77,42 @@ namespace Rampage.NaturalistAtlas.Model.Po
         [FieldMapping(ColumnName = "fail_count")]
         public int FailCount { get; set; }
 
+        /// <summary>有效观察页的源记录数</summary>
+        [FieldMapping(ColumnName = "returned_count")]
+        public int ReturnedCount { get; set; }
+
+        /// <summary>按公开口径排除的记录数</summary>
+        [FieldMapping(ColumnName = "filtered_count")]
+        public int FilteredCount { get; set; }
+
+        /// <summary>页内重复记录数</summary>
+        [FieldMapping(ColumnName = "duplicate_count")]
+        public int DuplicateCount { get; set; }
+
+        /// <summary>业务字段未变化的记录数</summary>
+        [FieldMapping(ColumnName = "unchanged_count")]
+        public int UnchangedCount { get; set; }
+
+        /// <summary>请求失败次数（包含后续重试成功的尝试）</summary>
+        [FieldMapping(ColumnName = "request_fail_count")]
+        public int RequestFailCount { get; set; }
+
+        /// <summary>已提交的观察页数</summary>
+        [FieldMapping(ColumnName = "page_count")]
+        public int PageCount { get; set; }
+
+        /// <summary>已提交观察页的累计耗时（毫秒）</summary>
+        [FieldMapping(ColumnName = "page_elapsed_ms")]
+        public long PageElapsedMs { get; set; }
+
+        /// <summary>等待来源锁的时间（毫秒）</summary>
+        [FieldMapping(ColumnName = "lock_wait_ms")]
+        public long LockWaitMs { get; set; }
+
+        /// <summary>等待请求配额或重试的时间（毫秒）</summary>
+        [FieldMapping(ColumnName = "rate_wait_ms")]
+        public long RateWaitMs { get; set; }
+
         /// <summary>
         /// 运行摘要(失败原因等)
         /// </summary>

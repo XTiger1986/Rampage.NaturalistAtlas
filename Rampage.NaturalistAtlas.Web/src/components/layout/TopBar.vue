@@ -12,19 +12,14 @@ import ThemeSwitcher from './ThemeSwitcher.vue'
 import GeoSearchBox from '@/components/map/GeoSearchBox.vue'
 import { useResponsive } from '@/composables/useResponsive'
 import { setLocale } from '@/i18n'
+import { useNavigation } from '@/composables/useNavigation'
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const { isDesktop } = useResponsive()
 
 /** 导航项 / Nav items */
-const navItems = [
-  { key: 'explore', to: '/' },
-  { key: 'overview', to: '/overview' },
-  { key: 'species', to: '/species' },
-  { key: 'phenology', to: '/phenology' },
-  { key: 'gaps', to: '/gaps' }
-] as const
+const navItems = useNavigation()
 
 /** 切换中英文 / Toggle Chinese/English */
 function toggleLocale(): void {
@@ -38,9 +33,9 @@ function toggleLocale(): void {
     :style="{ zIndex: 'var(--z-topbar)', top: 'max(0.75rem, env(safe-area-inset-top))' }"
   >
     <!-- 品牌 / Brand -->
-    <RouterLink :to="{ path: '/', query: route.query }" class="flex shrink-0 items-center gap-2">
+    <RouterLink :to="navItems[0]!.to" class="flex min-w-0 items-center gap-2">
       <img src="/favicon.svg" alt="" class="h-7 w-7" />
-      <div class="leading-tight">
+      <div class="min-w-0 truncate leading-tight">
         <div class="font-display text-[15px] font-bold text-ink">{{ t('app.name') }}</div>
         <div class="hidden text-[10px] tracking-wider text-ink-3 uppercase sm:block">{{ t('app.nameEn') }}</div>
       </div>
@@ -51,8 +46,8 @@ function toggleLocale(): void {
       <RouterLink
         v-for="item in navItems"
         :key="item.key"
-        :to="{ path: item.to, query: route.query }"
-        class="rounded-chip px-3 py-1.5 text-sm transition-colors"
+        :to="item.to"
+        class="rounded-chip px-1.5 py-1.5 text-sm whitespace-nowrap transition-colors xl:px-3"
         :class="route.meta.nav === item.key ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2 hover:text-ink'"
       >
         {{ t(`nav.${item.key}`) }}
@@ -60,7 +55,7 @@ function toggleLocale(): void {
     </nav>
 
     <div class="ml-auto flex items-center gap-2">
-      <GeoSearchBox v-if="isDesktop" class="w-64" />
+      <GeoSearchBox v-if="isDesktop" class="w-44 xl:w-64" />
       <CitySelect />
       <ThemeSwitcher />
       <!-- 语言切换：移动端也保留（紧凑按钮，§8 未限定桌面） / Language toggle: kept on mobile too (compact button; §8 doesn't restrict it to desktop) -->

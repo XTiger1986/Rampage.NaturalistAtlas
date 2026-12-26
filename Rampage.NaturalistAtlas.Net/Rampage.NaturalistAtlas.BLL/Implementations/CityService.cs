@@ -45,6 +45,14 @@ namespace Rampage.NaturalistAtlas.BLL
         [Auto]
         protected IEmergenceHistoryDao EmergenceHistoryDao = default!;
 
+        [Auto]
+        protected ISettingService SettingService = default!;
+
+        public List<AdminCityOptionDto> GetAdminCityOptions()
+        {
+            return CityDao.GetAdminCityOptions();
+        }
+
 
         /// <inheritdoc/>
         public (List<City>, Dictionary<int, string>, Dictionary<int, string>) GetCityPageList(CityAdminFilter filter, PagerInfo pager)
@@ -165,6 +173,14 @@ namespace Rampage.NaturalistAtlas.BLL
             {
                 return R.Failure("指定的城市不存在");
             }
+            if (RequiresProvinceConfirmation(origin.ProvinceId, input))
+            {
+                return R.Failure("原城市已关联省份，请选择新省份或明确确认清除原关联");
+            }
+            if (input.Status != CommonStatus.Enabled && IsDefaultCity(origin.Id))
+            {
+                return R.Failure("该城市是默认城市，请先在常规设置中更换默认城市");
+            }
             origin.CountryId = input.CountryId;
             origin.ProvinceId = input.ProvinceId;
             origin.Name = input.Name;
@@ -197,6 +213,10 @@ namespace Rampage.NaturalistAtlas.BLL
             {
                 return R.Success();
             }
+            if (status != CommonStatus.Enabled && IsDefaultCity(cityId))
+            {
+                return R.Failure("该城市是默认城市，请先在常规设置中更换默认城市");
+            }
             origin.Status = status;
             origin.UpdateTime = UtcNow;
             return CityDao.UpdateById(origin) ? R.Success() : R.Failure();
@@ -209,6 +229,12 @@ namespace Rampage.NaturalistAtlas.BLL
             {
                 return R.Failure("指定的城市不存在");
             }
+            GeneralSetting setting = SettingService.GetSetting<GeneralSetting>();
+            if (setting.DefaultCityId == cityId || (setting.CollectionCityIds ?? string.Empty)
+                .Split(',', StringSplitOptions.TrimEntries).Contains(cityId.ToString()))
+            {
+                return R.Failure("该城市仍被默认城市或采集清单引用，请先在常规设置中调整");
+            }
             // 引用校验：观察、同步游标、物候统计任一存在即拒绝删除（无外键，靠业务层约束）
             if (ObservationDao.Count(o => o.CityId == cityId) > 0)
             {
@@ -216,7 +242,7 @@ namespace Rampage.NaturalistAtlas.BLL
             }
             if (SyncCursorDao.Count(s => s.CityId == cityId) > 0)
             {
-                return R.Failure("该城市已配置采集任务，请先在采集模块清理任务");
+                return R.Failure("该城市已有采集任务，不能删除。可改为停用并从采集清单移除");
             }
             if (EmergenceStatDao.Count(e => e.CityId == cityId) > 0
                 || EmergenceHistoryDao.Count(e => e.CityId == cityId) > 0)
@@ -224,6 +250,16 @@ namespace Rampage.NaturalistAtlas.BLL
                 return R.Failure("该城市已有物候统计数据，不能删除");
             }
             return CityDao.DeleteById(cityId) ? R.Success() : R.Failure();
+        }
+
+        private bool IsDefaultCity(int id)
+        {
+            return SettingService.GetSetting<GeneralSetting>().DefaultCityId == id;
+        }
+
+        internal static bool RequiresProvinceConfirmation(int? originalId, CityInput input)
+        {
+            return originalId.HasValue && !input.ProvinceId.HasValue && !input.ClearProvince;
         }
     }
 }

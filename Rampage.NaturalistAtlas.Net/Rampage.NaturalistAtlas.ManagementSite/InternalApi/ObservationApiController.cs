@@ -40,19 +40,52 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("status")]
         public R QueryObservationStatus([FromForm][ValidAttribute] ObservationStatusInput input)
         {
-            return Execute(() => ObservationService.UpdateObservationStatus(input.ObservationId, input.Status));
+            return Execute(() => input.Status.HasValue
+                ? ObservationService.UpdateObservationStatus(input.ObservationId, input.Status.Value)
+                : R.Failure("请选择操作状态"));
         }
 
-        /// <summary>
-        /// 按作者批量隐藏：将该观察者名下全部正常观察置为隐藏
-        /// Hide by author: hides every normal observation of the given observer
-        /// </summary>
+        /// <summary>从选中记录确定来源账号，预览当前城市或全站影响范围。</summary>
+        [PermissionAction(Title = "预览按作者隐藏", Resource = "ObservationOperation")]
+        [HttpPost("hide-by-author/preview")]
+        public R QueryPreviewAuthorHide([FromForm] string observationId, [FromForm] string scope)
+        {
+            return Execute(() => ObservationService.PreviewAuthorHide(observationId, scope, CurrentAdmin!.Id));
+        }
+
+        /// <summary>只执行本人已确认的批次。</summary>
         [PermissionAction(Title = "按作者隐藏观察", Resource = "ObservationOperation")]
         [RecordOperationFilter]
         [HttpPost("hide-by-author")]
         public R QueryHideByAuthor([FromForm][ValidAttribute] HideByAuthorInput input)
         {
-            return Execute(() => ObservationService.UpdateObservationsHiddenByAuthor(input.UserLogin));
+            return Execute(() => ObservationService.ApplyAuthorHide(input, CurrentAdmin!.Id));
+        }
+
+        /// <summary>只预览本页明确勾选的观察，不依据昵称扩展。</summary>
+        [PermissionAction(Title = "预览勾选隐藏", Resource = "ObservationOperation")]
+        [HttpPost("hide-selected/preview")]
+        public R QueryPreviewSelectedHide([FromForm] string[] observationIds)
+        {
+            return Execute(() => ObservationService.PreviewSelectedHide(observationIds, CurrentAdmin!.Id));
+        }
+
+        /// <summary>核对勾选项与预览后执行。</summary>
+        [PermissionAction(Title = "隐藏勾选观察", Resource = "ObservationOperation")]
+        [RecordOperationFilter]
+        [HttpPost("hide-selected")]
+        public R QueryHideSelected([FromForm] string batchId, [FromForm] string[] observationIds)
+        {
+            return Execute(() => ObservationService.ApplySelectedHide(batchId, observationIds, CurrentAdmin!.Id));
+        }
+
+        /// <summary>撤销本人此前执行的批次。</summary>
+        [PermissionAction(Title = "撤销批量隐藏", Resource = "ObservationOperation")]
+        [RecordOperationFilter]
+        [HttpPost("hide-by-author/undo")]
+        public R QueryUndoAuthorHide([FromForm] string batchId)
+        {
+            return Execute(() => ObservationService.UndoAuthorHide(batchId, CurrentAdmin!.Id));
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 using Rampage.Hierarchy;
+using Rampage.NaturalistAtlas.Model.Dto;
 using Rampage.NaturalistAtlas.Model.Dto.Public;
 using Rampage.NaturalistAtlas.Model.Po;
 using System;
@@ -11,6 +12,17 @@ namespace Rampage.NaturalistAtlas.DAL
     /// </summary>
     public class CityDao : SuperDao<City>, ICityDao
     {
+        public List<AdminCityOptionDto> GetAdminCityOptions()
+        {
+            return DatabaseClient.SelectList<AdminCityOptionDto>(
+                """
+                SELECT c.id AS Id, c.status = 1 AS Enabled,
+                       c.name || COALESCE('（' || co.name || '）', '') AS DisplayName
+                FROM city c LEFT JOIN country co ON co.id = c.country_id
+                ORDER BY c.country_id, c.province_id, c.name, c.id
+                """);
+        }
+
         /// <inheritdoc/>
         public List<GeoSearchRowDto> GetGeoSearchList(string keyword, int limit)
         {

@@ -40,18 +40,31 @@ namespace Rampage.NaturalistAtlas.BLL
         public ObservationPointResultDto GetPoints(AtlasObservationQuery query, int limit)
         {
             limit = Math.Clamp(limit, 1, 10000);
-            return HandleWebCache(() => {
-                List<ObservationPointDto> points = ObservationDao.GetPublicPointsList(query, limit);
-                // 未触顶时总数即点位数，省去一次 COUNT
-                // Below the limit the total equals the point count, saving a COUNT query
-                bool truncated = points.Count >= limit;
-                return new ObservationPointResultDto
-                {
-                    Points = points,
-                    Total = truncated ? ObservationDao.GetPublicCount(query) : points.Count,
-                    Truncated = truncated
-                };
-            }, CACHE_KEY_POINTS_TPL, POINTS_CACHE_SECONDS, query.ToCacheKey(), limit) ?? new ObservationPointResultDto();
+            ObservationPointResultDto Load()
+            {
+                return LoadPoints(ObservationDao, query, limit);
+            }
+
+            // Free panning produces a different key for almost every movement.
+            // Keep the shared server cache bounded to reusable city queries.
+            if (query.GetBBox() != null)
+            {
+                return Load();
+            }
+            return HandleWebCache(Load, CACHE_KEY_POINTS_TPL + ":v" + ObservationDao.GetVisibilityGeneration(),
+                POINTS_CACHE_SECONDS, query.ToCacheKey(), limit) ?? new ObservationPointResultDto();
+        }
+
+        internal static ObservationPointResultDto LoadPoints(IObservationDao dao, AtlasObservationQuery query, int limit)
+        {
+            List<ObservationPointDto> points = dao.GetPublicPointsList(query, limit);
+            long total = points.Count < limit ? points.Count : dao.GetPublicCount(query);
+            return new ObservationPointResultDto
+            {
+                Points = points,
+                Total = total,
+                Truncated = total > points.Count
+            };
         }
 
         /// <inheritdoc/>

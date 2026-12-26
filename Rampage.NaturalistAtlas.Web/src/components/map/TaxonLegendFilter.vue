@@ -73,6 +73,7 @@ function toggleQuality(q: number): void {
         v-for="tx in LEGEND_TAXA"
         :key="tx.code"
         :code="tx.code"
+        interactive
         :active="isOn(tx.code)"
         :selected="filter.iconicTaxa.includes(tx.code)"
         :compact="isPhone"

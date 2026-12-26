@@ -20,6 +20,8 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
         /// <summary>城市 id（city.id）/ City id</summary>
         public int? CityId { get; set; }
 
+        public bool PhotoOnly { get; set; }
+
         /// <summary>视口矩形 "w,s,e,n"（西经度大于东经度时跨日界线）/ Viewport rectangle "w,s,e,n" (west > east wraps the antimeridian)</summary>
         public string? Bbox { get; set; }
 
@@ -136,6 +138,7 @@ namespace Rampage.NaturalistAtlas.Model.Dto.Public
             decimal[]? bbox = GetBBox();
             return string.Join("|",
                 CityId?.ToString() ?? "-",
+                PhotoOnly ? "photos" : "all",
                 bbox == null ? "-" : string.Join(",", bbox.Select(v => v.ToString("0.####", CultureInfo.InvariantCulture))),
                 string.Join(",", GetIconicList().OrderBy(v => v)),
                 month == null ? "-" : $"{month.Value.From}-{month.Value.To}",

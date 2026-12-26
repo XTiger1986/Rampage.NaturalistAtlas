@@ -8,6 +8,8 @@ export type SheetSnap = 'peek' | 'half' | 'full'
  * 界面状态（与业务数据无关的开关） / UI state (toggles unrelated to business data)
  */
 export const useUiStore = defineStore('ui', () => {
+  /** 仅在公开版本复核有效期内非空。重新联网也启用新一代查询，隔离旧请求。 */
+  const publicRevision = ref<number | null>(null)
   /** 桌面端侧栏是否展开 / Whether the desktop side panel is expanded */
   const panelOpen = ref(true)
   /** 移动端底部抽屉档位 / Mobile bottom sheet snap position */
@@ -45,5 +47,5 @@ export const useUiStore = defineStore('ui', () => {
     panelOpen.value = !panelOpen.value
   }
 
-  return { panelOpen, sheetSnap, lightboxId, lightboxIds, reportId, hoverId, presenting, openObservation, closeObservation, openReport, togglePanel }
+  return { publicRevision, panelOpen, sheetSnap, lightboxId, lightboxIds, reportId, hoverId, presenting, openObservation, closeObservation, openReport, togglePanel }
 })

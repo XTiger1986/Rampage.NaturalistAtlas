@@ -8,7 +8,7 @@
 }
 
 @section Head {
-    <link rel="stylesheet" href="~/assets/css/admin-setting.css?v=@AppInfo.ResVer" />
+    <link rel="stylesheet" href="~/assets/css/admin-setting.css" asp-append-version="true" />
 }
 
 <div class="sp-page-head">
@@ -22,7 +22,7 @@
     <div class="sp-panel__bd">
         <div class="setting-hint">
             <i class="fa-solid fa-circle-info me-1"></i>
-            此处保存全站级配置；业务参数即时生效，数据源配置（iNaturalist + GBIF 双源并行采集）由采集端（Collector）定时读取。
+            默认城市用于首次访问和运营看板。采集城市与数据源配置从后续采集任务开始生效。
         </div>
 
         <form id="GeneralSettingForm" action="~/api/setting/general/save" method="post">
@@ -51,21 +51,21 @@
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="txtCopyright">版权所有</label>
                 <div class="col-sm-10">
-                    <textarea id="txtCopyright" name="Copyright" class="form-control" rows="2">@Html.Raw(data.Copyright)</textarea>
+                    <textarea id="txtCopyright" name="Copyright" class="form-control" rows="2">@data.Copyright</textarea>
                     <div class="invalid-feedback" verify-name="Copyright"></div>
                 </div>
             </div>
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="txtCopyrightEnglish">英文版权</label>
                 <div class="col-sm-10">
-                    <textarea id="txtCopyrightEnglish" name="CopyrightEnglish" class="form-control" rows="2">@Html.Raw(data.CopyrightEnglish)</textarea>
+                    <textarea id="txtCopyrightEnglish" name="CopyrightEnglish" class="form-control" rows="2">@data.CopyrightEnglish</textarea>
                     <div class="invalid-feedback" verify-name="CopyrightEnglish"></div>
                 </div>
             </div>
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="txtInternetInformation">备案信息</label>
                 <div class="col-sm-10">
-                    <textarea id="txtInternetInformation" name="InternetInformation" class="form-control" rows="2">@Html.Raw(data.InternetInformation)</textarea>
+                    <textarea id="txtInternetInformation" name="InternetInformation" class="form-control" rows="2">@data.InternetInformation</textarea>
                     <div class="invalid-feedback" verify-name="InternetInformation"></div>
                 </div>
             </div>
@@ -74,55 +74,69 @@
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="seltDefaultCityId">默认城市</label>
                 <div class="col-sm-10">
-                    <select id="seltDefaultCityId" name="DefaultCityId" class="form-select" style="max-width:420px">
-                        @foreach (var city in cityList)
+                    <select id="seltDefaultCityId" name="DefaultCityId" class="form-select" style="max-width:420px" required>
+                        <option value="">请选择启用中的默认城市</option>
+                        @foreach (var city in cityList.Where(c => c.Enabled))
                         {
                             <option value="@city.Id" selected="@(city.Id == data.DefaultCityId)">@city.DisplayName</option>
                         }
                     </select>
-                    <div class="form-text">主站默认展示城市与看板口径城市（保存时校验存在性）。</div>
+                    <div class="form-text">仅可选择已启用城市。主站链接指定城市时，优先使用链接中的城市。</div>
                     <div class="invalid-feedback" verify-name="DefaultCityId"></div>
                 </div>
             </div>
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="txtHiddenObservationCacheTtlSeconds">隐藏内容缓存TTL(秒)</label>
                 <div class="col-sm-10">
-                    <input type="number" id="txtHiddenObservationCacheTtlSeconds" name="HiddenObservationCacheTtlSeconds" class="form-control" value="@data.HiddenObservationCacheTtlSeconds" min="0" max="3600" />
-                    <div class="form-text">运营隐藏观察后，主站须在该时限内不再展示（产品验收要求 5 分钟内不可见，默认 300）。</div>
+                    <input type="number" id="txtHiddenObservationCacheTtlSeconds" name="HiddenObservationCacheTtlSeconds" class="form-control" value="@Math.Clamp(data.HiddenObservationCacheTtlSeconds, 30, 300)" min="30" max="300" />
+                    <div class="form-text">主站撤下已隐藏观察的时限，30 至 300 秒，默认 300 秒。</div>
                     <div class="invalid-feedback" verify-name="HiddenObservationCacheTtlSeconds"></div>
                 </div>
             </div>
             <div class="row mb-3">
-                <label class="col-sm-2 col-form-label" for="seltCollectionCities">采集城市清单</label>
+                <label class="col-sm-2 col-form-label" for="collectionFilter">采集城市清单</label>
                 <div class="col-sm-10">
-                    <!-- 已选城市摘要：chips 即所见即所得，× 可单个移除（多选框里几百个城市难辨已选） -->
-                    <div id="collectionCitySummary" class="mb-2 d-flex flex-wrap gap-1" style="max-width:640px">
-                        <span class="text-muted small">加载中…</span>
+                    <div class="mb-2 d-flex align-items-center flex-wrap gap-2">
+                        <input type="search" id="collectionFilter" placeholder="搜索城市或国家" class="form-control" style="max-width:220px" />
+                        <label class="form-check mb-0">
+                            <input type="checkbox" id="onlyPicked" name="OnlyPicked" class="form-check-input" /> 仅看已选
+                        </label>
+                        <button type="button" id="btnSelectAllCities" class="btn btn-sm btn-outline-success">选中匹配项</button>
+                        <button type="button" id="btnClearCities" class="btn btn-sm btn-outline-secondary">取消匹配项</button>
+                        <span id="collectionCityCount" class="small text-muted" role="status"></span>
                     </div>
-                    <div class="mb-2 d-flex align-items-center gap-2">
-                        <button type="button" id="btnSelectAllCities" class="btn btn-sm btn-outline-success">全选</button>
-                        <button type="button" id="btnClearCities" class="btn btn-sm btn-outline-secondary">清空</button>
-                        <span id="collectionCityCount" class="small text-muted"></span>
-                    </div>
-                    <!-- 多选列表 + 隐藏字段：提交时 join 成逗号串（原裸 Id 手填易错且无校验） -->
                     @{ var selectedIds = (data.CollectionCityIds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(); }
-                    <select id="seltCollectionCities" class="form-select" size="10" multiple style="max-width:420px" aria-label="采集城市清单（按住 Ctrl 多选）">
+                    <div id="seltCollectionCities" class="setting-city-grid" role="group" aria-label="采集城市">
                         @foreach (var city in cityList)
                         {
-                            <option value="@city.Id" selected="@(selectedIds.Contains(city.Id.ToString()))">@city.DisplayName</option>
+                            <label class="form-check mb-0">
+                                <input class="form-check-input" type="checkbox" name="PickedCity" value="@city.Id"
+                                       checked="@(selectedIds.Contains(city.Id.ToString()))" />
+                                @city.DisplayName
+                            </label>
                         }
-                    </select>
+                        <span class="text-muted" id="noMatchingCity" hidden>没有匹配的城市</span>
+                    </div>
                     <input type="hidden" name="CollectionCityIds" id="txtCollectionCityIds" value="@data.CollectionCityIds" />
-                    <div class="form-text">按住 Ctrl（mac：Cmd）多选或用上方快捷键；采集端（Collector）的增量/回补/对账按此清单迭代城市。未选择任何城市时采集端回退默认城市。</div>
+                    <div class="form-text">筛选不改变已选项。停用的城市仍可采集。全部取消后按默认城市采集。</div>
                     <div class="invalid-feedback" verify-name="CollectionCityIds"></div>
                 </div>
             </div>
 
             <div class="setting-section-title"><i class="fa-solid fa-cloud-arrow-down"></i>数据源配置</div>
             <div class="row mb-3">
-                <label class="col-sm-2 col-form-label" for="txtInatApiBaseUrl">iNaturalist API基址</label>
+                <label class="col-sm-2 col-form-label" for="txtInatV1ApiBaseUrl">iNaturalist v1 API 基址</label>
                 <div class="col-sm-10">
-                    <input type="text" id="txtInatApiBaseUrl" name="InatApiBaseUrl" class="form-control" value="@data.InatApiBaseUrl" placeholder="https://api.inaturalist.org/v2" />
+                    <input type="url" id="txtInatV1ApiBaseUrl" name="InatV1ApiBaseUrl" required class="form-control"
+                           value="@data.InatV1ApiBaseUrl" placeholder="https://api.inaturalist.org/v1" />
+                    <div class="form-text">用于集邮缺口和物候直方图。</div>
+                    <div class="invalid-feedback" verify-name="InatV1ApiBaseUrl"></div>
+                </div>
+            </div>
+            <div class="row mb-3">
+                <label class="col-sm-2 col-form-label" for="txtInatApiBaseUrl">iNaturalist v2 API 基址</label>
+                <div class="col-sm-10">
+                    <input type="url" id="txtInatApiBaseUrl" name="InatApiBaseUrl" required class="form-control" value="@data.InatApiBaseUrl" placeholder="https://api.inaturalist.org/v2" />
                     <div class="form-text">iNaturalist v2 API（主数据源），由采集端（Collector）读取。</div>
                     <div class="invalid-feedback" verify-name="InatApiBaseUrl"></div>
                 </div>
@@ -139,7 +153,7 @@
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="txtGbifApiBaseUrl">GBIF API基址</label>
                 <div class="col-sm-10">
-                    <input type="text" id="txtGbifApiBaseUrl" name="GbifApiBaseUrl" class="form-control" value="@data.GbifApiBaseUrl" placeholder="https://api.gbif.org/v1" />
+                    <input type="url" id="txtGbifApiBaseUrl" name="GbifApiBaseUrl" required class="form-control" value="@data.GbifApiBaseUrl" placeholder="https://api.gbif.org/v1" />
                     <div class="form-text">GBIF Occurrence API（双源并行采集的第二数据源），由采集端（Collector）读取。</div>
                     <div class="invalid-feedback" verify-name="GbifApiBaseUrl"></div>
                 </div>
@@ -164,51 +178,40 @@
 @section Foot {
     <script>
         $(function () {
-            // ==== 采集城市清单：chips 摘要 + 快捷键 ====
-            var $citySelect = $('#seltCollectionCities');
+            var cities = Array.from(document.querySelectorAll('#seltCollectionCities input'));
+            var search = document.getElementById('collectionFilter');
+            var onlyPicked = document.getElementById('onlyPicked');
 
-            function refreshCitySummary() {
-                var picked = $citySelect.val() || [];
-                var $box = $('#collectionCitySummary');
-                $box.empty();
-                if (picked.length === 0) {
-                    $box.append('<span class="text-muted small">未选择（保存后采集端回退默认城市）</span>');
-                } else {
-                    picked.forEach(function (id) {
-                        var $opt = $citySelect.find('option[value="' + id + '"]');
-                        var name = $opt.length ? $opt.text() : ('#' + id);
-                        var $chip = $('<span class="badge text-bg-light d-inline-flex align-items-center gap-1"></span>')
-                            .css({ 'font-size': '.78rem', 'padding': '.3em .5em' })
-                            .text(name)
-                            .attr('data-city-id', id);
-                        $('<a href="javascript:void(0)" class="ms-1 text-decoration-none text-danger" title="移除">×</a>')
-                            .on('click', function () {
-                                $opt.prop('selected', false);
-                                refreshCitySummary();
-                            })
-                            .appendTo($chip);
-                        $box.append($chip);
-                    });
-                }
-                $('#collectionCityCount').text('已选 ' + picked.length + ' 城');
+            function refresh() {
+                var text = search.value.trim().toLowerCase();
+                var matched = 0, total = 0;
+                cities.forEach(function (city) {
+                    var label = city.parentElement;
+                    label.hidden = (onlyPicked.checked && !city.checked) || !label.textContent.toLowerCase().includes(text);
+                    if (!label.hidden) { matched++; }
+                    if (city.checked) { total++; }
+                });
+                $('#collectionCityCount').text('匹配 ' + matched + ' 城 · 已选 ' + total + ' 城');
+                $('#noMatchingCity').prop('hidden', matched !== 0);
             }
 
-            $citySelect.on('change', refreshCitySummary);
-            $('#btnSelectAllCities').on('click', function () {
-                $citySelect.find('option').prop('selected', true);
-                refreshCitySummary();
+            $('#collectionFilter').on('input', refresh);
+            $('#onlyPicked, #seltCollectionCities').on('change', refresh);
+            $('#btnSelectAllCities, #btnClearCities').on('click', function () {
+                var checked = this.id === 'btnSelectAllCities';
+                cities.forEach(function (city) {
+                    if (!city.parentElement.hidden) { city.checked = checked; }
+                });
+                refresh();
             });
-            $('#btnClearCities').on('click', function () {
-                $citySelect.find('option').prop('selected', false);
-                refreshCitySummary();
-            });
-            refreshCitySummary();
+            refresh();
 
             RPG.FormSubmitter('GeneralSettingForm', {
                 prepareHandler: function (data) {
-                    // 采集城市多选 → 逗号串（隐藏字段承载提交值；清空选择时提交空串走默认城市回退）
-                    var picked = $('#seltCollectionCities').val() || [];
-                    data.CollectionCityIds = picked.join(',');
+                    delete data.OnlyPicked;
+                    delete data.PickedCity;
+                    data.CollectionCityIds = cities.filter(function (c) { return c.checked; })
+                        .map(function (c) { return c.value; }).join(',');
                 },
                 tipContainerId: 'tipMessage',
                 tipAutoHidden: 1,

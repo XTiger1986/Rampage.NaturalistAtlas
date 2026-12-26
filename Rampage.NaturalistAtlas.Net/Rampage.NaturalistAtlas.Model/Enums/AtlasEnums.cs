@@ -340,7 +340,11 @@ namespace Rampage.NaturalistAtlas.Model.Enums
 
         /// <summary>熔断跳过 / Circuit-breaker skipped</summary>
         [EnumFieldAttribute("CircuitSkipped")]
-        CircuitSkipped = 3
+        CircuitSkipped = 3,
+
+        /// <summary>配置或进度在执行期间被替代，未回写旧断点 / Superseded run</summary>
+        [EnumFieldAttribute("Superseded")]
+        Superseded = 4
     }
 
     /// <summary>

@@ -11,7 +11,8 @@
 | --- | --- | --- |
 | 应用目录 | `/opt/naturalist/webapi` · `admin` · `collector` · `web` | 自包含 .NET 8（linux-x64）发布产物；`web` 为 Vite `dist/` 静态文件 |
 | 日志 | `/opt/naturalist/logs/<app>/` | 应用目录内 `__Logs` 为指向此处的符号链接，发版不丢日志 |
-| 备份 | `/opt/naturalist/backup/<tag>/` | 每次发布把旧版本整体移入，自动保留最近 3 次 |
+| 应用备份 | `/opt/naturalist/backup/<tag>/<app>/` | 发布时移动旧组件，常规发布自动保留最近 3 次。较早的备份可能多一层同名应用目录 |
+| 数据库备份 | `/opt/naturalist/db-backup/<tag>/` | 此次升级用独立的受限目录存放双库归档及校验文件，不参与应用轮转 |
 | 暂存 / 上传 | `/opt/naturalist/incoming/` · `staging/` | 上传包与解压目录 |
 | 运行账户 | `www-data`，`HOME=/opt/naturalist/home` | DataProtection 密钥落在此处 |
 | systemd | `naturalist-webapi`（127.0.0.1:5214）· `naturalist-admin`（127.0.0.1:5213）· `naturalist-collector` | 开机自启，崩溃自动重启 |
@@ -74,7 +75,9 @@ natureadmin.1986z.com  ── nginx ───── /            → 127.0.0.1:5
 2. `config/app.Production.json`：**服务器上已有的优先保留**（可能被手工调过），与本次暂存版本不同的键只打印提醒、不覆盖；首次发布才使用本地生成的版本；
 3. 只有 `web` 变更或 nginx 站点配置变化时才 `reload nginx`（graceful，不影响 1986z.com 的连接）。
 
-回滚：`mv` 回 `backup/<tag>/<app>` 后 `systemctl restart naturalist-<app>`；前端同理（回滚后 `systemctl reload nginx`）。
+仅变更程序且表结构兼容时，停相应服务，保留当前目录，再将 `backup/<tag>/<app>` 恢复到应用目录。核对配置和日志软链接后重启。前端目录恢复后重载 nginx。涉及采集断点的跨版本回退需按[联动升级说明](Atlas-Upgrade-And-Verification.md)操作。
+
+联动升级使用未占用的发布标记。设置 `NATURALIST_KEEP_BACKUPS=1` 可跳过本次应用备份和上传目录轮转，设置 `NATURALIST_KEEP_NGINX=1` 可沿用原站点配置。发布主站仍会重载 nginx。采集器在 Web API 和管理站健康检查通过后启动。
 
 ---
 
@@ -86,6 +89,7 @@ natureadmin.1986z.com  ── nginx ───── /            → 127.0.0.1:5
 | `provision.sh <staging> cert` | webroot 方式签发/刷新证书并切换到 HTTPS 配置 |
 | `provision.sh <staging> nginx` | 只同步 nginx 配置（内容未变则跳过；`nginx -t` 失败自动回滚） |
 | `release.sh <staging> <tag> [组件...]` | 安装一次发布 |
+| `upgrade-20261227.psql` | 使用 psql 从暂存区执行六个业务库增量脚本。检查前置版本，在单个事务中同步版本号 |
 
 > nginx 配置安装前会备份旧文件，`nginx -t` 不通过立即回滚，保证 `me.conf` 所在的 nginx 始终以有效配置运行。
 
@@ -93,10 +97,20 @@ natureadmin.1986z.com  ── nginx ───── /            → 127.0.0.1:5
 
 ## 6. 数据库变更流程
 
+本次主站、后台和采集器联动升级请先阅读[三阶段升级与验证](Atlas-Upgrade-And-Verification.md)。升级前停旧采集器，迁移独立断点后再启动新版本。
+
 - 建表脚本是 **`DROP TABLE` + `CREATE`** 的全量脚本，`provision.sh` **只在空库上执行一次**；
 - 执行完写入 `rampage_deploy_version`（与 `Rampage.DatabaseDeployer` 的版本表一致，`DbVersion` = 最大脚本版本号），之后用 `Rampage.DatabaseDeployer` 做增量时不会重跑全量脚本；
 - 日常新增脚本：在 `documents/DatabaseTablesDesign/` 按命名规则新增（版本号递增），用 `Rampage.DatabaseDeployer`（`SqlScripts/Rampage.NaturalistAtlas*` 的 `deploy.json` 指向服务器库）或手工执行增量脚本。
-- 注意：设计文档标注 PostgreSQL 18+，但现有脚本只用到了 PG 14 已支持的语法，服务器 PostgreSQL 14.24 可直接运行；若以后用到 PG15+ 特性需先升级服务器。
+- 本次已在 PostgreSQL 18.3 的隔离库以及服务器 PostgreSQL 14.25 的备份恢复库中验证。
+- 现有业务库从 `202609261100001` 升至 `202612270006001` 时，可在备份、恢复演练和停写后执行以下命令。运行账户必须能切换为业务表所有者。管理库无需改表。已完成该版本升级时不用再次执行。
+
+```bash
+runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d naturalist \
+  -c "SET ROLE naturalist_app" -f "$STG/server/upgrade-20261227.psql"
+```
+
+`STG` 为已校验的暂存目录，内有 `server/` 和 `sql/naturalist/`。常规 `deploy.ps1` 对已有库跳过建表，无法替代这次增量升级。
 
 ---
 

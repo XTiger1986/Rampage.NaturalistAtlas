@@ -132,8 +132,8 @@ export function buildQuery(params?: QueryParams): string {
 }
 
 /** GET 请求：自动拼接查询串 / GET request: appends the query string automatically */
-export function get<T>(path: string, params?: QueryParams, signal?: AbortSignal): Promise<T> {
-  return request<T>(`${API_BASE_URL}/api${path}${buildQuery(params)}`, { signal })
+export function get<T>(path: string, params?: QueryParams, signal?: AbortSignal, cache?: RequestCache): Promise<T> {
+  return request<T>(`${API_BASE_URL}/api${path}${buildQuery(params)}`, { signal, cache })
 }
 
 /**

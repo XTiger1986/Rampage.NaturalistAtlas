@@ -12,12 +12,12 @@ namespace Rampage.NaturalistAtlas.DAL
     public class SyncLogDao : SuperDao<SyncLog>, ISyncLogDao
     {
         /// <inheritdoc/>
-        public int UpdateStaleRunningFailed(AtlasSource source, int cityId, string task, DateTime before)
+        public int UpdateStaleRunningFailed(DateTime before, string[] activeIds)
         {
             return DatabaseClient.Execute(
                 "UPDATE sync_log SET status = 2, end_time = @Time, message = '进程中断，未收尾 / interrupted, never finalized', update_time = @Time " +
-                "WHERE source = @Source AND city_id = @CityId AND task = @Task AND status = 0 AND start_time < @Before",
-                new { Time = DateTime.UtcNow, Source = (short)source, CityId = cityId, Task = task, Before = before });
+                "WHERE status = 0 AND start_time < @Before AND id <> ALL(CAST(@ActiveIds AS text[]))",
+                new { Time = DateTime.UtcNow, Before = before, ActiveIds = activeIds });
         }
 
         /// <inheritdoc/>

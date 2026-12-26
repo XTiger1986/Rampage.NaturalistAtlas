@@ -10,6 +10,8 @@ namespace Rampage.NaturalistAtlas.Collection
     /// </summary>
     public class InatApiClient : SourceApiClient
     {
+        internal const int WANTED_PAGE_SIZE = 100;
+
         /// <summary>合规 UA（源站建议附联系渠道）/ Compliance UA (the source suggests a contact channel)</summary>
         public const string CLIENT_USER_AGENT = "NaturalistAtlas-Collector/1.0 (+https://1986z.com)";
 
@@ -22,7 +24,7 @@ namespace Rampage.NaturalistAtlas.Collection
         public const string FIELDS_LIST =
             "id,uuid,observed_on,time_observed_at,time_observed_at_utc,created_at,updated_at,quality_grade,geojson," +
             "latitude,longitude,positional_accuracy,public_positional_accuracy,geoprivacy,taxon_geoprivacy," +
-            "identifications_count,user.login,taxon.id,taxon.name,taxon.rank,taxon.iconic_taxon_id,taxon.ancestry," +
+            "identifications_count,user.id,user.login,taxon.id,taxon.name,taxon.rank,taxon.iconic_taxon_id,taxon.ancestry," +
             "taxon.preferred_common_name,taxon.is_active,taxon.threatened,photos.url,photos.license_code";
 
         /// <summary>
@@ -95,7 +97,7 @@ namespace Rampage.NaturalistAtlas.Collection
                 new Dictionary<string, object?>
                 {
                     ["place_id"] = placeId,
-                    ["per_page"] = 100,
+                    ["per_page"] = WANTED_PAGE_SIZE,
                     ["page"] = page
                 });
         }

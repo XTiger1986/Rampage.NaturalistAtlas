@@ -4,21 +4,23 @@
 
 English | [简体中文](Readme_cn.md)
 
-**Naturalist Atlas** visualizes real-world species observations on an interactive map. It is a **read-only** exploration product by design — it does not accept observation uploads. The MVP covers **Beijing**, and the scope will gradually expand to more cities and even beyond biology (terrain, geology, astronomy and other natural resources).
+See the [upgrade and verification guide](documents/DeploymentDocuments/Atlas-Upgrade-And-Verification.md) for the six database migrations, rollout order, isolated tests and collector replay results.
+
+**Naturalist Atlas** is a read-only map for exploring real-world species observations. Observation uploads stay on the source platforms. The map opens the enabled city in the shared URL, then falls back to the configured default city or the first enabled city.
 
 ---
 
 ## Features
 
-- 🗺 **Map exploration** — MapLibre GL map with clustered observation points, selectable city labels and a city dropdown, a time slider (month / ten-day periods), and filters for iconic taxon, quality grade and photo-only
+- 🗺 **Map exploration** — Filter by taxon, month or ten-day period, quality and photo availability. The map clusters up to 8,000 city points and fetches a smaller viewport when the city results are truncated. The list follows the visible area, including across cities in global view.
 - **Bundled vector basemap** — The browser caches land, lakes, bilingual labels, national and regional boundaries, and available municipal boundaries. The layers menu offers OpenFreeMap for street and building detail.
-- 🐦 **Species** — species rank (most recorded / most observers / rarest), species profile with ancestor chain and similar-species discovery
-- 🌸 **Phenology** — ten-day and monthly emergence statistics, phenology matrix (top species × 12 months) with peak-month sorting and native PNG export
-- 🏙 **City overview** — 12-month record trends, iconic-taxon distribution, rising stars of the month
-- 🎯 **Collection gaps** — per-city "wanted taxa" list for completing a city's collection book
-- 🚩 **Content safety** — public report submissions with a moderation workflow (hide / restore observations, close tickets)
-- 🛠 **Management site** — countries / provinces / cities, taxa, observations, reports, sync tasks & logs, and an operations dashboard (Chart.js)
-- 🔄 **Dual-source collector** — scheduled jobs syncing from iNaturalist (API v2) and GBIF (Occurrence API) with watermark-based incremental sync, time-slice backfill, deletion reconciliation, rate limiting and retry/backoff
+- 🐦 **Species** — Rank by records, observers or rarity (research grade only). Share the search, order and page, export up to 500 rows as CSV, or explore the species profile, photos, ancestry and similar species.
+- 🌸 **Phenology** — Charts identify their source and explain any fallback to local records. The full-year matrix exports all selected rows to PNG in the displayed order, with the active filters.
+- 🏙 **City overview** — See 12-month trends, taxon distribution, rising stars, the last successful incremental sync and the latest source publication time.
+- 🎯 **Collection gaps** — Explore species recorded nearby but missing locally. Photos show source credits and flag unknown licenses.
+- 🚩 **Content safety** — Report an observation from its detail view. Open tabs recheck public visibility when active and on return. A version change or expired check clears old records, including open photos.
+- 🛠 **Management site** — geography, taxa, reports and charting. Preview, apply and undo moderation batches by source account or explicitly selected observations. Edit job settings independently of progress.
+- 🔄 **Dual-source collector** — iNaturalist and GBIF run independently. Jobs for each source are serialized, prioritize incremental sync, resume from checkpoints and skip redundant updates.
 
 ## Tech Stack
 
@@ -52,15 +54,14 @@ Rampage.NaturalistAtlas/
 ### Prerequisites
 
 - .NET 8 SDK
-- Node.js 20+
+- Node.js 24.15+ (24.x recommended for the current frontend test dependencies)
 - PostgreSQL 14+
 
 ### 1. Database
 
-Create two databases (business + management) and run the SQL scripts in
-[`documents/DatabaseTablesDesign/`](documents/DatabaseTablesDesign/Readme.md):
+For a new installation, run the [schema scripts](documents/DatabaseTablesDesign/Readme.md) in filename order in two empty databases. For existing installations apply only the pending upgrades. Historical table scripts drop existing tables.
 
-- `NaturalistAtlas.TablesDesign` — business schema: country / province / city / taxon / observation / sync_cursor / sync_log / report / emergence_stat / emergence_history / city_wanted_taxon, plus geo seed data (249 countries, 357 provinces, 362 cities)
+- `NaturalistAtlas.TablesDesign` — business schema: country / province / city / taxon / observation / observation_hide_batch / atlas_visibility / sync_cursor / sync_log / report / emergence_stat / emergence_history / emergence_history_refresh / city_wanted_taxon, plus geo seed data (249 countries, 357 provinces, 362 cities)
 - `NaturalistAtlas.Management.TablesDesign` — management schema: admins, menus, permissions, settings, operation logs
 
 ### 2. Backend
@@ -85,10 +86,11 @@ dotnet test Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Tests
 
 ```bash
 cd Rampage.NaturalistAtlas.Web
-npm install
+npm ci --include=dev
 npm run dev        # http://localhost:5174
 npm run build      # type-check + production bundle in dist/
 npm test           # Vitest
+node ../scripts/test-atlas-web.mjs  # isolated UI regression with mock API, Chrome and port 5197
 ```
 
 ### 4. Collector
@@ -97,14 +99,15 @@ npm test           # Vitest
 dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Collector
 ```
 
-Jobs are scheduled per city/source with watermarks stored in `sync_cursor`: incremental sync, time-slice backfill, taxon profile refresh, deletion reconciliation, emergence histogram aggregation and wanted-taxa sync. A one-shot wanted-taxa run is available via `--run-wanted`.
+`sync_cursor` stores the configuration version, progress and watermark separately. Jobs include incremental sync, backfill, taxon refresh, deletion checks, histograms and collection gaps. The process waits after `--run-wanted` completes. See the [collector guide](documents/ProductDocuments/NaturalistAtlas.Collector.md).
 
 ## Public API (JSON)
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/geo/search` · `GET /api/geo/cities` | Place search & city list |
-| `GET /api/observation/points` · `GET /api/observation/list` | Map points, paged observation cards |
+| `GET /api/geo/search` · `GET /api/geo/cities` | Place search and enabled cities |
+| `GET /api/geo/public-state` | Visibility version, recheck lifetime and default city ID |
+| `GET /api/observation/points` · `GET /api/observation/list` · `GET /api/observation/{id}` | City or viewport points, paged cards and observation detail |
 | `GET /api/species/rank` · `GET /api/species/{id}` · `GET /api/species/{id}/similar` · `GET /api/species/{id}/emergence` | Species rank, detail, similar species, emergence series |
 | `GET /api/taxon/{id}/ancestors` | Taxon ancestry breadcrumb |
 | `GET /api/phenology/matrix` | Phenology matrix (top species × 12 months) |
@@ -117,6 +120,10 @@ Jobs are scheduled per city/source with watermarks stored in `sync_cursor`: incr
 C# conventions are enforced via [.editorconfig](Rampage.NaturalistAtlas.Net/.editorconfig): PascalCase types/members, camelCase locals, `UPPER_SNAKE_CASE` constants, 4-space indentation, Allman braces (always braced), alphabetically sorted usings, single statement per line, and the Service/DAO naming rules (`Get…` / `…List` / `…Count` / `Save…` / `Remove/Delete` / `Update…`). SQL is allowed only in the DAL layer.
 
 ## Documentation (Chinese)
+
+- [Management and permissions](documents/ProductDocuments/NaturalistAtlas.Management.md)
+- [Collector scheduling and checkpoints](documents/ProductDocuments/NaturalistAtlas.Collector.md)
+- [Deployment and operations](documents/DeploymentDocuments/NaturalistAtlas.DeploymentDocument.md)
 
 - Product document: [documents/ProductDocuments/NaturalistAtlas.ProductDocument.md](documents/ProductDocuments/NaturalistAtlas.ProductDocument.md)
 - Frontend design document: [documents/ProductDocuments/NaturalistAtlas.FrontendDesignDocument.md](documents/ProductDocuments/NaturalistAtlas.FrontendDesignDocument.md)

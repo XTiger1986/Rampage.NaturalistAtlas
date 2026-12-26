@@ -11,13 +11,21 @@
  * 与 vue-query 缓存配合（列表数据在缓存期不重拉），实现"切回来列表还在原位"。
  * / Together with the vue-query cache (lists are not refetched while cached), the list is right where you left it when you come back.
  */
-import { nextTick, watch } from 'vue'
+import { nextTick, provide, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { Ref } from 'vue'
 
 export function useScrollMemory(scrollEl: Ref<HTMLElement | null>): void {
   const route = useRoute()
   const memory = new Map<string, number>()
+  // 桌面过渡和异步请求可能晚于 nextTick。面板内容就绪后再次应用仍待恢复的位置。
+  let pending: number | undefined
+  const restore = () => {
+    if (pending === undefined || !scrollEl.value) return
+    scrollEl.value.scrollTop = pending
+    if (Math.abs(scrollEl.value.scrollTop - pending) < 1) pending = undefined
+  }
+  provide('restorePanelScroll', restore)
 
   watch(
     () => route.path,
@@ -25,12 +33,8 @@ export function useScrollMemory(scrollEl: Ref<HTMLElement | null>): void {
       if (from && scrollEl.value) {
         memory.set(from, scrollEl.value.scrollTop)
       }
-      void nextTick().then(() => {
-        const el = scrollEl.value
-        if (el) {
-          el.scrollTop = memory.get(to) ?? 0
-        }
-      })
+      pending = memory.get(to) ?? 0
+      if (to !== '/species') void nextTick().then(restore)
     }
   )
 }

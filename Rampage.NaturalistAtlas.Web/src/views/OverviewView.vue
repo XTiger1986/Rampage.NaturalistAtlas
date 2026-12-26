@@ -107,7 +107,8 @@ const { data, isLoading, error, refetch } = useOverview(() => city.currentId, re
         </section>
 
         <p class="text-center text-[11px] text-ink-3">
-          {{ t('overview.freshness', { t: relativeTime(data.newestSourceCreatedAt) }) }}
+        {{ t('overview.synced', { t: data.lastSuccessfulSyncAt ? relativeTime(data.lastSuccessfulSyncAt) : t('overview.noSync') }) }}<br />
+        {{ t('overview.freshness', { t: data.newestSourceCreatedAt ? relativeTime(data.newestSourceCreatedAt) : t('overview.noSourceDate') }) }}
         </p>
       </div>
     </QueryState>

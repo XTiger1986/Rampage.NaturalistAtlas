@@ -45,3 +45,14 @@
 .setting-section-title i {
     color: var(--sp-primary, #3fbf7f);
 }
+
+.setting-city-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(225px, 100%), 1fr));
+    gap: .5rem;
+    max-height: 17rem;
+    overflow: auto;
+    padding: .8rem;
+    border: 1px solid var(--sp-line, rgba(178, 226, 194, .1));
+    border-radius: .5rem;
+}

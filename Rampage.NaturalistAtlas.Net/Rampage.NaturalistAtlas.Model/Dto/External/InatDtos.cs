@@ -111,6 +111,9 @@ namespace Rampage.NaturalistAtlas.Model.Dto.External
     /// </summary>
     public class InatUserDto
     {
+        [JsonPropertyName("id")]
+        public long? Id { get; set; }
+
         /// <summary>公开昵称 / Public login</summary>
         [JsonPropertyName("login")]
         public string? Login { get; set; }
@@ -179,13 +182,27 @@ namespace Rampage.NaturalistAtlas.Model.Dto.External
     /// </summary>
     public class InatTaxonPhotoDto
     {
+        private string? _licenseCode;
+
+        /// <summary>区分源站明确返回 null 和缺少协议字段。</summary>
+        [JsonIgnore]
+        public bool LicenseProvided { get; private set; }
+
         /// <summary>方图 URL / Square-size url</summary>
         [JsonPropertyName("url")]
         public string? Url { get; set; }
 
         /// <summary>授权代码（cc0/cc-by/…，可空=保留所有权利；部分响应缺省）/ License code (null = all rights reserved; absent in some responses)</summary>
         [JsonPropertyName("license_code")]
-        public string? LicenseCode { get; set; }
+        public string? LicenseCode
+        {
+            get => _licenseCode;
+            set
+            {
+                _licenseCode = value;
+                LicenseProvided = true;
+            }
+        }
 
         /// <summary>源站预制署名串（可空；备用字段）/ Pre-rolled attribution string from the source (nullable; reserved)</summary>
         [JsonPropertyName("attribution")]

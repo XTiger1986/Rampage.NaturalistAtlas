@@ -9,7 +9,9 @@
     ObservationDetailDto? ObservationDetail = Model;
     var obs = ObservationDetail?.Observation;
     ViewBag.PageTitle = $"处理举报 - {reportData.Id}";
-    bool canHide = obs != null && obs.Status != ObservationStatus.SourceDeleted;
+    bool canHide = obs != null && obs.Status != ObservationStatus.SourceDeleted && obs.Geoprivacy != GeoPrivacy.Private;
+    string returnQuery = Context.Request.Query["returnQuery"].ToString();
+    string listUrl = Url.Content("~/Report/Report_List") + (returnQuery.StartsWith('?') ? returnQuery : "");
 }
 
 @section Head {
@@ -19,7 +21,7 @@
 <div class="sp-page-head">
     <partial name="~/Views/Shared/_BreadCrumb.cshtml" />
     <div class="sp-page-actions">
-        <a class="btn btn-outline-secondary" href="~/Report/Report_List"><i class="fa-solid fa-arrow-left me-1"></i>返回列表</a>
+        <a class="btn btn-outline-secondary" id="reportReturn" href="@listUrl"><i class="fa-solid fa-arrow-left me-1"></i>返回列表</a>
     </div>
 </div>
 
@@ -61,7 +63,7 @@
                 <h2 class="sp-panel__title"><i class="fa-solid fa-binoculars me-2"></i>被举报观察</h2>
                 @if (obs != null)
                 {
-                    <a class="btn btn-sm btn-outline-info" href="~/Observation/Observation_Detail?ObservationId=@(obs.Id)">查看完整详情</a>
+                    <a class="btn btn-sm btn-outline-info" target="_blank" rel="noopener" href="~/Observation/Observation_Detail?ObservationId=@(obs.Id)">在新窗口查看详情</a>
                 }
             </div>
             <div class="sp-panel__bd">
@@ -97,18 +99,24 @@
         {
             <form id="ReportHandleForm" action="~/api/report/handle" method="post">
                 <input type="hidden" name="ReportId" value="@reportData.Id" />
-                <div class="mb-3">
+                <fieldset class="mb-3">
+                    <legend class="fs-6">请选择处理动作（必选）</legend>
                     <div class="form-check mb-2">
                         <input class="form-check-input" type="radio" name="Hide" id="radHide" value="true" @(canHide ? "" : "disabled") />
                         <label class="form-check-label" for="radHide">
-                            隐藏观察并结单 —— 观察置为「隐藏」，主站在隐藏缓存 TTL（见常规设置）内不再展示
+                            隐藏观察并结单
+                            @if (!canHide)
+                            {
+                                <span class="text-muted">（观察不存在或已下线）</span>
+                            }
                         </label>
                     </div>
                     <div class="form-check">
-                        <input class="form-check-input" type="radio" name="Hide" id="radReject" value="false" checked />
+                        <input class="form-check-input" type="radio" name="Hide" id="radReject" value="false" required />
                         <label class="form-check-label" for="radReject">驳回举报 —— 观察保持原状，工单记为「驳回」</label>
                     </div>
-                </div>
+                    <div class="invalid-feedback" verify-name="Hide" role="alert"></div>
+                </fieldset>
                 <div class="row mb-3">
                     <label class="col-sm-2 col-form-label" for="txtRemark">处理备注</label>
                     <div class="col-sm-10">
@@ -147,7 +155,7 @@
                     return true;
                 },
                 completeHandler: function (jsonResult) {
-                    window.location.href = '/Report/Report_List';
+                    window.location.assign(document.getElementById('reportReturn').href);
                 },
                 tipContainerId: 'tipMessage',
                 tipAutoHidden: 1,

@@ -42,10 +42,18 @@ namespace Rampage.NaturalistAtlas.Model.Po
         public DateTime? Watermark { get; set; }
 
         /// <summary>
-        /// 任务参数与进度(回补时间窗切片等,程序内定义DTO) / Task parameters and progress (DTOs defined in code)
+        /// 管理员配置的任务参数 / Operator settings
         /// </summary>
         [FieldMapping(ColumnName = "config", Jsonb = true)]
         public string? Config { get; set; }
+
+        /// <summary>操作员参数版本，仅在配置变化时递增 / Settings revision</summary>
+        [FieldMapping(ColumnName = "config_version")]
+        public int ConfigVersion { get; set; } = 1;
+
+        /// <summary>采集端续跑断点 / Collector checkpoints</summary>
+        [FieldMapping(ColumnName = "progress", Jsonb = true)]
+        public string Progress { get; set; } = "{}";
 
         /// <summary>
         /// 上次运行状态(0=未运行,1=成功,2=失败,3=熔断跳过) / Last run status (0=not run, 1=success, 2=failed, 3=circuit skipped)

@@ -8,15 +8,14 @@
  * 排序：默认按总量降序；点击月份列头按该月记录数降序；"按峰值月排序"把季节节奏排成对角线。 / Sorting: total descending by default; clicking a month header sorts by that month's count; "sort by peak month" lines the seasonal rhythms up as a diagonal.
  * 虚拟滚动：useVirtualList 容器化（接口 top ≤100，虚拟化为上量预留；行高固定、名称截断不换行）。 / Virtual scrolling: useVirtualList containerization (API top ≤100; virtualization reserved for scale-up; fixed row height, names truncated, never wrapped).
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVirtualList } from '@vueuse/core'
 import type { PhenologyRow } from '@/api/types'
 import { taxonColor } from '@/theme/taxonPalette'
 import { useThemeStore } from '@/stores/theme'
 import { speciesName } from '@/utils/format'
-
-type SortMode = 'total' | 'month' | 'peak'
+import type { MatrixSort } from './matrixRows'
 
 const props = defineProps<{ rows: PhenologyRow[]; selectedId?: string | null }>()
 defineEmits<{ select: [taxonId: string] }>()
@@ -29,38 +28,11 @@ const currentMonth = new Date().getMonth() + 1
 /** 行高（虚拟滚动固定值：text-xs 16px + py-1 上下共 8px + 余量） / Row height (fixed for virtual scrolling: text-xs 16px + 8px total py-1 + slack) */
 const ROW_HEIGHT = 26
 
-/** 排序状态 / Sort state */
-const sortMode = ref<SortMode>('total')
-const sortMonth = ref<number | null>(null)
-
-/** 峰值月（该行最大记录数的月份） / Peak month (month with the row's max count) */
-function peakMonth(r: PhenologyRow): number {
-  let best = 0
-  let bestVal = -1
-  r.counts.forEach((c, i) => {
-    if (c > bestVal) {
-      bestVal = c
-      best = i + 1
-    }
-  })
-  return best
-}
-
-/** 排序后的行（峰值月排序：月升序 + 总量降序 tiebreak —— 季节节奏呈对角线） / Sorted rows (peak sort: month ascending + total descending tiebreak — seasonal rhythms form a diagonal) */
-const sortedRows = computed(() => {
-  const list = [...props.rows]
-  if (sortMode.value === 'month' && sortMonth.value != null) {
-    const m = sortMonth.value - 1
-    list.sort((a, b) => b.counts[m] - a.counts[m] || b.total - a.total || a.taxonId.localeCompare(b.taxonId))
-  } else if (sortMode.value === 'peak') {
-    list.sort((a, b) => peakMonth(a) - peakMonth(b) || b.total - a.total || a.taxonId.localeCompare(b.taxonId))
-  }
-  return list
-})
+const sort = defineModel<MatrixSort>('sort', { required: true })
 
 /** 预计算每行的归一化强度与颜色 / Precompute each row's normalized intensity and color */
 const cells = computed(() =>
-  sortedRows.value.map((r) => {
+  props.rows.map((r) => {
     const max = Math.max(1, ...r.counts)
     return { row: r, color: taxonColor(r.iconicTaxon, themeStore.theme), levels: r.counts.map((c) => c / max) }
   })
@@ -69,40 +41,26 @@ const cells = computed(() =>
 /** 虚拟滚动（行数少时行为与全量渲染一致） / Virtual scrolling (behaves like full rendering at small row counts) */
 const { list, containerProps, wrapperProps } = useVirtualList(cells, { itemHeight: ROW_HEIGHT, overscan: 10 })
 
-/** 列头点击：按该月降序；再点同月复位总量排序 / Header click: descending by that month; clicking the same month again restores total sorting */
-function headerClick(m: number): void {
-  if (sortMode.value === 'month' && sortMonth.value === m) {
-    sortMode.value = 'total'
-    sortMonth.value = null
-  } else {
-    sortMode.value = 'month'
-    sortMonth.value = m
-  }
-}
-
-/** 峰值月排序开关 / Toggle peak-month sorting */
-function togglePeak(): void {
-  if (sortMode.value === 'peak') {
-    sortMode.value = 'total'
-  } else {
-    sortMode.value = 'peak'
-    sortMonth.value = null
-  }
+function toggleSort(next: MatrixSort): void {
+  sort.value = sort.value === next ? 'total' : next
+  if (containerProps.ref.value) containerProps.ref.value.scrollTop = 0
 }
 </script>
 
 <template>
-  <div class="text-xs">
+  <div v-bind="containerProps" class="scroll-thin max-h-[62dvh] overflow-auto text-xs">
+    <div class="min-w-[470px]">
     <!-- 列头 / Column headers -->
-    <div class="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_repeat(12,20px)_auto] items-center gap-0.5 bg-glass px-5 py-1.5 backdrop-blur">
-      <span class="flex items-center gap-1 text-ink-3">
+    <div class="matrix-grid sticky top-0 z-10 bg-surface py-1.5">
+      <span class="sticky left-0 flex items-center gap-1 bg-surface pl-3 text-ink-3">
         {{ t('phenology.speciesCol') }}
         <button
           type="button"
           class="rounded-chip px-1 py-0.5 transition-colors"
-          :class="sortMode === 'peak' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:text-ink'"
+          :aria-pressed="sort === 'peak'"
+          :class="sort === 'peak' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:text-ink'"
           :title="t('phenology.sortPeak')"
-          @click="togglePeak"
+          @click="toggleSort('peak')"
         >
           ↘{{ t('phenology.sortPeakShort') }}
         </button>
@@ -113,29 +71,32 @@ function togglePeak(): void {
         type="button"
         class="text-center tabular transition-colors"
         :class="[
-          sortMode === 'month' && sortMonth === m ? 'font-bold text-accent' : m === currentMonth ? 'font-bold text-ink-2' : 'text-ink-3 hover:text-ink'
+          sort === m ? 'font-bold text-accent' : m === currentMonth ? 'font-bold text-ink-2' : 'text-ink-3 hover:text-ink'
         ]"
         :title="t('phenology.sortByMonth')"
-        @click="headerClick(m)"
+        :aria-pressed="sort === m"
+        @click="toggleSort(m)"
       >
         {{ m }}
       </button>
-      <span />
+      <span class="text-right text-ink-3">Σ</span>
     </div>
-    <!-- 行（虚拟滚动容器） / Rows (virtual scroll container) -->
-    <div v-bind="containerProps" class="max-h-[62dvh]">
+      <!-- 行（虚拟滚动容器） / Rows (virtual scroll container) -->
       <div v-bind="wrapperProps">
         <button
           v-for="{ data: c, index } in list"
           :key="c.row.taxonId"
           type="button"
-          class="grid w-full grid-cols-[minmax(0,1fr)_repeat(12,20px)_auto] items-center gap-0.5 px-5 text-left transition-colors hover:bg-surface-2"
+          class="matrix-grid text-left transition-colors hover:bg-surface-2"
           :style="{ height: `${ROW_HEIGHT}px` }"
           :class="selectedId === c.row.taxonId ? 'bg-accent-soft' : ''"
           :aria-rowindex="index + 1"
           @click="$emit('select', c.row.taxonId)"
         >
-          <span class="truncate pr-2 text-ink" :title="c.row.scientificName ?? ''">{{ speciesName(c.row) }}</span>
+          <span class="sticky left-0 z-[1] flex h-full items-center overflow-hidden bg-surface px-3 text-ink"
+            :class="{ 'font-bold text-accent': selectedId === c.row.taxonId }" :title="speciesName(c.row)">
+            <span class="truncate">{{ speciesName(c.row) }}</span>
+          </span>
           <span
             v-for="(lv, i) in c.levels"
             :key="i"
@@ -143,9 +104,20 @@ function togglePeak(): void {
             :style="{ background: c.color, opacity: lv === 0 ? 0.06 : 0.15 + lv * 0.85 }"
             :title="`${i + 1}${t('filter.monthUnit')}：${c.row.counts[i]}`"
           />
-          <span class="w-8 shrink-0 text-right text-[10px] text-ink-3 tabular">{{ c.row.total }}</span>
+          <span class="text-right text-[10px] text-ink-3 tabular">{{ c.row.total }}</span>
         </button>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.matrix-grid {
+  display: grid;
+  grid-template-columns: minmax(125px, 1fr) repeat(12, 22px) 42px;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding-right: 12px;
+}
+</style>

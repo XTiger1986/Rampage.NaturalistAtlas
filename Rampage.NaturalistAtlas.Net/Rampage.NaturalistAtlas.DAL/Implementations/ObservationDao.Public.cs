@@ -10,6 +10,36 @@ namespace Rampage.NaturalistAtlas.DAL
     /// </summary>
     public partial class ObservationDao
     {
+        public int WithdrawSourceObservations(Model.Enums.AtlasSource source, List<string> ids, string reason)
+        {
+            if (ids.Count == 0)
+            {
+                return 0;
+            }
+            // A privately withdrawn row cannot be restored by undoing an operator hide.
+            return DatabaseClient.Execute(
+                @"UPDATE observation SET status = 2, withdrawal_reason = @Reason, update_time = @Now,
+                    geoprivacy = CASE WHEN @Reason = 'private' THEN 2 ELSE geoprivacy END
+                  WHERE source = @Source AND source_observation_id = ANY(@Ids) AND status IN (0, 1)",
+                new { Source = (short)source, Ids = ids.ToArray(), Reason = reason, Now = DateTime.UtcNow });
+        }
+
+        public void UpdateObscuredLocation(string id, decimal longitude, decimal latitude)
+        {
+            DatabaseClient.Execute(
+                @"UPDATE observation SET geoprivacy = 1, lng = @Longitude, lat = @Latitude, update_time = @Now
+                  WHERE source = 1 AND source_observation_id = @Id AND status IN (0, 1)
+                    AND (geoprivacy, lng, lat) IS DISTINCT FROM (1, @Longitude, @Latitude)",
+                new { Id = id, Longitude = longitude, Latitude = latitude, Now = DateTime.UtcNow });
+        }
+
+        public long GetVisibilityGeneration()
+        {
+            return DatabaseClient.SelectOne<ScalarRow<long>>(
+                "SELECT generation AS Value FROM atlas_visibility WHERE singleton", new { })?.Value
+                ?? throw new InvalidOperationException("Missing atlas_visibility row");
+        }
+
         /// <inheritdoc/>
         public List<ObservationPointDto> GetPublicPointsList(AtlasObservationQuery query, int limit)
         {
@@ -28,7 +58,7 @@ namespace Rampage.NaturalistAtlas.DAL
         {
             Dictionary<string, object?> param = new Dictionary<string, object?>();
             string where = AtlasFilterSql.BuildWhere(query, param);
-            if (photoOnly)
+            if (photoOnly && !query.PhotoOnly)
             {
                 where += " AND o.photo_medium_url <> ''";
             }
@@ -41,7 +71,7 @@ namespace Rampage.NaturalistAtlas.DAL
         {
             Dictionary<string, object?> param = new Dictionary<string, object?> { ["Offset"] = offset, ["Size"] = size };
             string where = AtlasFilterSql.BuildWhere(query, param);
-            if (photoOnly)
+            if (photoOnly && !query.PhotoOnly)
             {
                 where += " AND o.photo_medium_url <> ''";
             }
@@ -64,7 +94,7 @@ namespace Rampage.NaturalistAtlas.DAL
                 FROM observation o
                 LEFT JOIN taxon t ON t.id = o.taxon_id
                 LEFT JOIN city c ON c.id = o.city_id
-                WHERE o.id = @Id AND o.status = 0", new { Id = id });
+                WHERE o.id = @Id AND o.status = 0 AND o.geoprivacy <> 2", new { Id = id });
         }
 
         /// <summary>
@@ -136,7 +166,7 @@ namespace Rampage.NaturalistAtlas.DAL
                 @"SELECT COUNT(*) AS RecordCount, COUNT(DISTINCT NULLIF(user_login, '')) AS ObserverCount,
                     to_char(MIN(observed_on), 'YYYY-MM-DD') AS FirstObservedOn, to_char(MAX(observed_on), 'YYYY-MM-DD') AS LastObservedOn
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND taxon_id = @TaxonId AND quality_grade IN (1, 2)",
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND taxon_id = @TaxonId AND quality_grade IN (1, 2)",
                 new { CityId = cityId, TaxonId = taxonId }) ?? new SpeciesStatRowDto();
         }
 
@@ -147,9 +177,12 @@ namespace Rampage.NaturalistAtlas.DAL
             // Ten-day index = (month - 1) × 3 + period (days 1-10 → 1, 11-20 → 2, 21-end → 3)
             return DatabaseClient.SelectList<EmergenceRowDto>(
                 @"SELECT (EXTRACT(MONTH FROM observed_on)::int - 1) * 3 + LEAST(2, (EXTRACT(DAY FROM observed_on)::int - 1) / 10) + 1 AS Idx,
+                    to_char(MIN(observed_on), 'YYYY-MM') AS CoverageFrom, to_char(MAX(observed_on), 'YYYY-MM') AS CoverageTo,
+                    to_char(MIN(observed_on) FILTER (WHERE quality_grade = 1), 'YYYY-MM') AS ResearchFrom,
+                    to_char(MAX(observed_on) FILTER (WHERE quality_grade = 1), 'YYYY-MM') AS ResearchTo,
                     COUNT(*) AS RecordCount, COUNT(*) FILTER (WHERE quality_grade = 1) AS ResearchCount
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND taxon_id = @TaxonId AND quality_grade IN (1, 2) AND observed_on >= @From
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND taxon_id = @TaxonId AND quality_grade IN (1, 2) AND observed_on >= @From
                 GROUP BY 1",
                 new { CityId = cityId, TaxonId = taxonId, From = from });
         }
@@ -159,9 +192,12 @@ namespace Rampage.NaturalistAtlas.DAL
         {
             return DatabaseClient.SelectList<EmergenceRowDto>(
                 @"SELECT EXTRACT(MONTH FROM observed_on)::int AS Idx,
+                    to_char(MIN(observed_on), 'YYYY-MM') AS CoverageFrom, to_char(MAX(observed_on), 'YYYY-MM') AS CoverageTo,
+                    to_char(MIN(observed_on) FILTER (WHERE quality_grade = 1), 'YYYY-MM') AS ResearchFrom,
+                    to_char(MAX(observed_on) FILTER (WHERE quality_grade = 1), 'YYYY-MM') AS ResearchTo,
                     COUNT(*) AS RecordCount, COUNT(*) FILTER (WHERE quality_grade = 1) AS ResearchCount
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND taxon_id = @TaxonId AND quality_grade IN (1, 2)
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND taxon_id = @TaxonId AND quality_grade IN (1, 2)
                 GROUP BY 1",
                 new { CityId = cityId, TaxonId = taxonId });
         }
@@ -188,7 +224,7 @@ namespace Rampage.NaturalistAtlas.DAL
                             COUNT(DISTINCT NULLIF(o.user_login, '')) AS observer_count,
                             MAX(o.observed_on) AS last_on
                         FROM observation o
-                        WHERE o.status = 0 AND o.city_id = @CityId AND o.taxon_id = t.id AND o.quality_grade IN (1, 2)
+                        WHERE o.status = 0 AND o.geoprivacy <> 2 AND o.city_id = @CityId AND o.taxon_id = t.id AND o.quality_grade IN (1, 2)
                     ) agg ON agg.record_count > 0
                     ORDER BY agg.record_count DESC, t.id
                     LIMIT @Limit
@@ -231,9 +267,11 @@ namespace Rampage.NaturalistAtlas.DAL
                 $@"SELECT COUNT(*) AS Total, COUNT(*) FILTER (WHERE quality_grade = 1) AS Research,
                     COUNT(DISTINCT taxon_id) AS Species, COUNT(DISTINCT NULLIF(user_login, '')) AS Observers,
                     COUNT(*) FILTER (WHERE observed_on >= @MonthStart) AS MonthCount,
-                    to_char(MAX(source_created_at), '{AtlasFilterSql.ISO_UTC_FORMAT}') AS Newest
+                    to_char(MAX(source_created_at), '{AtlasFilterSql.ISO_UTC_FORMAT}') AS Newest,
+                    (SELECT to_char(MAX(end_time), '{AtlasFilterSql.ISO_UTC_FORMAT}') FROM sync_log
+                        WHERE city_id = @CityId AND task = 'increment' AND status = 1) AS LastSync
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND quality_grade IN ({string.Join(",", qualityList)})",
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND quality_grade IN ({string.Join(",", qualityList)})",
                 new { CityId = cityId, MonthStart = monthStart }) ?? new OverviewBaseRowDto();
         }
 
@@ -243,7 +281,7 @@ namespace Rampage.NaturalistAtlas.DAL
             return DatabaseClient.SelectList<IconicCountDto>(
                 $@"SELECT iconic_taxon AS IconicTaxon, COUNT(*) AS Count
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND quality_grade IN ({string.Join(",", qualityList)})
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND quality_grade IN ({string.Join(",", qualityList)})
                 GROUP BY iconic_taxon
                 ORDER BY 2 DESC",
                 new { CityId = cityId });
@@ -255,7 +293,7 @@ namespace Rampage.NaturalistAtlas.DAL
             return DatabaseClient.SelectList<ObserverCountDto>(
                 $@"SELECT user_login AS UserLogin, COUNT(*) AS Count
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND user_login <> '' AND quality_grade IN ({string.Join(",", qualityList)})
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND user_login <> '' AND quality_grade IN ({string.Join(",", qualityList)})
                 GROUP BY user_login
                 ORDER BY 2 DESC, 1
                 LIMIT @Limit",
@@ -268,7 +306,7 @@ namespace Rampage.NaturalistAtlas.DAL
             return DatabaseClient.SelectList<MonthlyCountDto>(
                 $@"SELECT to_char(date_trunc('month', observed_on), 'YYYY-MM') AS Month, COUNT(*) AS Count
                 FROM observation
-                WHERE status = 0 AND city_id = @CityId AND quality_grade IN ({string.Join(",", qualityList)}) AND observed_on >= @From
+                WHERE status = 0 AND geoprivacy <> 2 AND city_id = @CityId AND quality_grade IN ({string.Join(",", qualityList)}) AND observed_on >= @From
                 GROUP BY 1
                 ORDER BY 1",
                 new { CityId = cityId, From = from });
@@ -284,7 +322,7 @@ namespace Rampage.NaturalistAtlas.DAL
                     SELECT o.taxon_id, COUNT(*) AS record_count,
                         COUNT(DISTINCT NULLIF(o.user_login, '')) AS observer_count, MAX(o.observed_on) AS last_on
                     FROM observation o
-                    WHERE o.status = 0 AND o.city_id = @CityId AND o.quality_grade = 1
+                    WHERE o.status = 0 AND o.geoprivacy <> 2 AND o.city_id = @CityId AND o.quality_grade = 1
                     GROUP BY o.taxon_id
                     HAVING COUNT(*) FILTER (WHERE o.observed_on < @MonthStart) < @Threshold AND COUNT(*) >= @Threshold
                 ), pg AS (
@@ -298,7 +336,7 @@ namespace Rampage.NaturalistAtlas.DAL
                     "to_char(r.observed_on, 'YYYY-MM-DD') AS ReachedOn",
                     @"JOIN LATERAL (
                         SELECT x.observed_on FROM observation x
-                        WHERE x.city_id = @CityId AND x.taxon_id = pg.taxon_id AND x.quality_grade = 1 AND x.status = 0
+                        WHERE x.city_id = @CityId AND x.taxon_id = pg.taxon_id AND x.quality_grade = 1 AND x.status = 0 AND x.geoprivacy <> 2
                         ORDER BY x.observed_on ASC, x.id ASC
                         OFFSET @Threshold - 1 LIMIT 1
                     ) r ON TRUE")}",

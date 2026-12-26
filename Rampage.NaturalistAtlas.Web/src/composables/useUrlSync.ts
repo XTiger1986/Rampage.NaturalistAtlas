@@ -8,21 +8,21 @@
  * - m=3-5              月份区间（旬档/全年省略）/ month range (omitted in ten-day mode or full year)
  * - d=7-15             旬区间（月份档/全年省略；与 m 互斥）/ ten-day range (omitted in month mode or full year; mutually exclusive with m)
  * - q=1                鉴定级别（默认 1,2 省略）/ quality grades (default 1,2 omitted)
+ * - p=1                仅看有图 / photo only
  *
- * 首次进入时 URL → store；之后 store → URL（router.replace，不产生历史记录）。
- * / On first entry URL → store; afterwards store → URL via router.replace (no history entries).
+ * 初次进入、前进和后退都从 URL 恢复。控件变动用 replace 写回，不产生历史记录。
  */
 import { watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCityStore } from '@/stores/city'
 import { useFilterStore } from '@/stores/filter'
-import type { TimeUnit } from '@/stores/filter'
+import { useRankStore } from '@/stores/rank'
 
 /** 解析逗号分隔的数字列表 / Parse a comma-separated number list */
-function parseList(v: unknown): number[] {
-  return typeof v === 'string' && v !== ''
-    ? v.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0)
-    : []
+function parseList(v: unknown, max: number): number[] {
+  if (typeof v !== 'string') return []
+  const values = v.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= max)
+  return [...new Set(values)].sort((a, b) => a - b)
 }
 
 /** 解析 "a-b" 数字区间（各自 clamp 到 [min,max]） / Parse an "a-b" number range (each end clamped to [min,max]) */
@@ -43,53 +43,62 @@ export function useUrlSync(): void {
   const city = useCityStore()
   const filter = useFilterStore()
 
-  // ---- URL → store（首次） / URL → store (first entry)
-  const q = route.query
-  if (typeof q.city === 'string') {
-    city.currentSlug = q.city
-  }
-  const t = parseList(q.t)
-  if (t.length > 0) {
-    filter.iconicTaxa = t
-  }
-  if (q.u === 'tenDay') {
-    filter.unit = 'tenDay' as TimeUnit
-    const d = parseRange(q.d, 1, 36)
-    if (d) {
-      filter.setTenDayRange(d[0], d[1])
+  const rank = useRankStore()
+  let restoring = false
+  watch(() => route.fullPath, () => {
+    restoring = true
+    const q = route.query
+    filter.photoOnly = q.p === '1'
+    city.requestedSlug = typeof q.city === 'string' ? q.city : undefined
+    const taxa = parseList(q.t, 14)
+    const grades = parseList(q.q, 2)
+    const quality = grades.length ? grades : [1, 2]
+    if (filter.iconicTaxa.join() !== taxa.join()) filter.iconicTaxa = taxa
+    if (filter.quality.join() !== quality.join()) filter.quality = quality
+    filter.unit = q.u === 'tenDay' ? 'tenDay' : 'month'
+    const months: [number, number] = (filter.unit === 'month' ? parseRange(q.m, 1, 12) : null) ?? [1, 12]
+    const days: [number, number] = (filter.unit === 'tenDay' ? parseRange(q.d, 1, 36) : null) ?? [1, 36]
+    if (filter.monthRange.join() !== months.join()) filter.setMonthRange(...months)
+    if (filter.tenDayRange.join() !== days.join()) filter.setTenDayRange(...days)
+    if (route.path === '/species' || (route.path.startsWith('/species/') && (q.order || q.keyword || q.page))) {
+      rank.restore(q)
     }
-  } else {
-    const m = parseRange(q.m, 1, 12)
-    if (m) {
-      filter.setMonthRange(m[0], m[1])
-    }
-  }
-  const qual = parseList(q.q)
-  if (qual.length > 0) {
-    filter.quality = qual
-  }
+    restoring = false
+  }, { immediate: true, flush: 'sync' })
 
-  // ---- store → URL（m 与 d 互斥：旬档写 d 省略 m，月份档反之）/ store → URL (m and d are mutually exclusive: ten-day mode writes d and omits m, month mode the reverse)
+  // 仅用户的筛选操作重置页码。目录和默认城市的异步返回不能覆盖深链接页码。
+  watch(() => [city.requestedSlug, filter.iconicTaxa.join(), filter.quality.join(), filter.unit, filter.photoOnly,
+    filter.monthRange.join(), filter.tenDayRange.join(), rank.order, rank.keyword], () => {
+    if (!restoring) rank.page = 1
+  }, { flush: 'sync' })
+
   watch(
     () => [
-      city.currentSlug,
-      filter.iconicTaxa.join(','),
+      city.urlSlug,
+      [...filter.iconicTaxa].sort((a, b) => a - b).join(','),
       filter.unit,
       filter.monthRange.join('-'),
       filter.tenDayRange.join('-'),
-      filter.quality.join(',')
+      [...filter.quality].sort().join(','),
+      rank.params,
+      filter.photoOnly,
+      route.fullPath
     ] as const,
     ([slug, taxa, unit, months, tenDays, quality]) => {
-      const next: Record<string, string | undefined> = {
-        ...(route.query as Record<string, string | undefined>),
+      const next = {
+        ...route.query,
+        ...(route.path === '/species' || route.path.startsWith('/species/') ? rank.params : {}),
         city: slug,
         t: taxa || undefined,
+        p: filter.photoOnly ? '1' : undefined,
         u: unit === 'tenDay' ? 'tenDay' : undefined,
         m: unit === 'tenDay' || months === '1-12' ? undefined : months,
         d: unit === 'tenDay' && tenDays !== '1-36' ? tenDays : undefined,
         q: quality === '1,2' ? undefined : quality
       }
-      router.replace({ query: next })
-    }
+      const target = { path: route.path, query: next, hash: route.hash }
+      if (router.resolve(target).fullPath !== route.fullPath) void router.replace(target)
+    },
+    { immediate: true }
   )
 }

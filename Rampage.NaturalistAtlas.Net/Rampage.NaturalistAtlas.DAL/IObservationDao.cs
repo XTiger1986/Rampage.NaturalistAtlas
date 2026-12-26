@@ -83,23 +83,28 @@ namespace Rampage.NaturalistAtlas.DAL
         /// <returns>按日升序的趋势行 / Trend rows, ascending</returns>
         List<DashboardTrendRowDto> GetReportTrendList(DateTime from);
 
-        /// <summary>
-        /// 按作者批量隐藏：单条 UPDATE 将该观察者名下全部正常观察置为隐藏（带 update_time）
-        /// Hide all of an observer's normal observations in one bulk UPDATE (with update_time)
-        /// </summary>
-        /// <param name="userLogin">观察者公开昵称 / Observer login</param>
-        /// <param name="now">当前 UTC 时间 / The current UTC time</param>
-        /// <returns>影响行数 / Affected rows</returns>
-        int UpdateHiddenByAuthor(string userLogin, DateTime now);
+        bool UpdateModerationStatus(string observationId, ObservationStatus status);
+
+        AuthorHideBatchDto? PreviewAuthorHide(string observationId, int adminId, bool cityOnly = false);
+
+        AuthorHideBatchDto? PreviewSelectedHide(string[] observationIds, int adminId);
+
+        int ApplyAuthorHide(string batchId, string sourceUserId, int adminId);
+
+        int ApplySelectedHide(string batchId, string[] observationIds, int adminId);
+
+        List<AuthorHideBatchDto> GetActiveAuthorHides(int adminId);
+
+        int UndoAuthorHide(string batchId, int adminId);
 
         /// <summary>
-        /// 采集端批量幂等入库：按 (source, source_observation_id) ON CONFLICT 更新业务列（不动 status/create_time），
-        /// 内部按 200 行/语句分批；调用方可通过事务包裹
-        /// Collector batch idempotent upsert keyed on (source, source_observation_id); business columns only
-        /// (status/create_time untouched), chunked at 200 rows per statement; wrap in a transaction if needed
+        /// 按 (source, source_observation_id) 幂等入库，每条 SQL 最多 200 行。仅业务字段变化时更新，
+        /// 保留隐藏状态与入库时间，已下线记录只读。调用方可按需包裹事务。
+        /// Upsert in chunks of 200 by (source, source_observation_id). Only changed source data is written.
+        /// Preserve moderation and creation time. Withdrawn rows stay read-only. The caller can supply a transaction.
         /// </summary>
         /// <param name="rows">待入库行（调用方保证批内源站ID不重复）/ Rows to upsert (caller dedupes source ids in-batch)</param>
-        /// <returns>新增/更新行数 / Inserted / updated counts</returns>
+        /// <returns>新增、实际更新、保持原样的行数 / Inserted, updated and unchanged counts</returns>
         UpsertCountDto SaveBatch(List<Observation> rows);
 
         /// <summary>

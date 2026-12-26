@@ -18,11 +18,14 @@ export default {
     loading: '加载中…',
     empty: '暂无数据',
     retry: '重试',
+    reconnect: '重新连接',
     all: '全部',
     records: '条记录',
     observers: '位观察者',
     submit: '提交',
     cancel: '取消',
+    close: '关闭',
+    contentPaused: '暂时无法核实观察记录的公开状态。地图仍可使用，联网后将自动重试。',
     viewDetail: '查看详情',
     collapse: '收起',
     expand: '展开',
@@ -33,6 +36,8 @@ export default {
   format: {
     justNow: '刚刚',
     unidentified: '未鉴定',
+    unknownAuthor: '作者未知',
+    unknownLicense: '授权未知',
     allRightsReserved: '保留所有权利'
   },
   img: {
@@ -77,7 +82,12 @@ export default {
     global: '全球视角',
     cityBounds: '城市视野框',
     globalProvider: '全球数据源',
-    truncated: '当前条件下共 {total} 条，已显示最新 {n} 条，放大或加筛选查看更多',
+    truncated: '全城共 {total} 条，地图显示最新 {n} 条，放大后按视野补充',
+    viewportTruncated: '视野及周边共 {total} 条，地图显示最新 {n} 条，请继续放大或筛选',
+    pointsFailed: '点位加载失败',
+    gbifScope: 'GBIF 密度显示全部记录，筛选只应用于站内列表',
+    inatScope: '密度来自 iNaturalist，列表来自站内各数据源',
+    inatMonthScope: 'iNaturalist 密度按整月显示，站内列表按所选旬筛选',
     globalSource: '{source} 密度瓦片',
     returnToCity: '返回{city}',
     globalDegraded: '全球瓦片暂时不可用（源站无响应），已暂时隐藏全球图层',
@@ -137,7 +147,8 @@ export default {
   explore: {
     latest: '最新记录',
     inView: '视野内 {n} 条',
-    sortByDistance: '按距离排序',
+    photoOnly: '仅看有图',
+    sortByDistance: '已加载记录按距视野中心排序',
     longitude: '经度 {from} – {to}',
     wrappedLongitude: '经度 {from} – {to}（跨日界线）',
     latitude: '纬度 {from} – {to}',
@@ -158,7 +169,10 @@ export default {
     reachedOn: '{date} 达标',
     topObservers: '活跃观察者',
     researchOnly: '仅研究级',
-    freshness: '数据更新于 {t}'
+    synced: '最近成功增量同步 {t}',
+    noSync: '暂无成功记录',
+    noSourceDate: '源站未提供',
+    freshness: '最新源站发布时间 {t}'
   },
   species: {
     title: '城市物种榜',
@@ -190,7 +204,12 @@ export default {
     curve: '出现曲线',
     matrix: '物候矩阵',
     detailMode: '近两年明细（逐旬）',
-    historyMode: '全历史统计（逐月）',
+    historyMode: '历史统计（逐月）',
+    preparing: '正在更新矩阵，加载完成后可导出 PNG。',
+    histogramSource: 'iNaturalist 全历史统计',
+    localSource: '本站观察明细',
+    researchFallback: '源站历史统计未区分鉴定级别。当前仅统计本站收录的研究级记录。',
+    noHistory: '暂无源站全历史统计。当前仅统计本站收录的记录。',
     allYear: '全年',
     speciesCol: '物种',
     sortByMonth: '按该月记录数排序',
@@ -232,6 +251,8 @@ export default {
     source: '缺口口径：iNaturalist wanted（周边已记录 − 本市未记录），由采集端每周刷新'
   },
   obs: {
+    unavailable: '未能加载这条观察记录。记录可能已下架，或网络暂时不可用。',
+    withdrawn: '该记录已下架或不存在。',
     observer: '观察者',
     observedOn: '观察日期',
     license: '授权',

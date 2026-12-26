@@ -26,7 +26,11 @@ namespace Rampage.NaturalistAtlas.DAL
         /// <returns>条件串 / The condition</returns>
         public static string BuildWhere(AtlasObservationQuery query, Dictionary<string, object?> param, bool includeMonth = true)
         {
-            StringBuilder sb = new StringBuilder("o.status = 0");
+            StringBuilder sb = new StringBuilder("o.status = 0 AND o.geoprivacy <> 2");
+            if (query.PhotoOnly)
+            {
+                sb.Append(" AND o.photo_medium_url <> ''");
+            }
 
             if (query.CityId.HasValue)
             {
@@ -166,7 +170,7 @@ namespace Rampage.NaturalistAtlas.DAL
                 SELECT NULLIF(x.photo_square_url, '') AS sq, NULLIF(x.photo_medium_url, '') AS md,
                     x.license AS lic, NULLIF(x.user_login, '') AS usr
                 FROM observation x
-                WHERE x.taxon_id = pg.taxon_id AND x.status = 0 AND x.photo_medium_url <> '' {photoCityCondition}
+                WHERE x.taxon_id = pg.taxon_id AND x.status = 0 AND x.geoprivacy <> 2 AND x.photo_medium_url <> '' {photoCityCondition}
                 ORDER BY x.quality_grade, x.observed_on DESC
                 LIMIT 1
             ) ph ON TRUE

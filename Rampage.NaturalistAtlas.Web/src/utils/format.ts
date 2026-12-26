@@ -59,10 +59,10 @@ export function licenseUrl(code: LicenseCode | number): string | undefined {
  * / Attribution: ©observer + license (product doc §9: every photo must keep author and license credit);
  * GBIF records also credit the dataset publisher
  */
-export function attribution(userLogin: string | null, license: number, datasetTitle?: string | null): string {
+export function attribution(userLogin: string | null, license: number | null | undefined, datasetTitle?: string | null): string {
   const who = userLogin ? `© ${userLogin}` : '©'
   const publisher = datasetTitle ? ` · ${datasetTitle}` : ''
-  return `${who}${publisher} · ${licenseLabel(license)}`
+  return `${who}${publisher} · ${license == null ? i18n.global.t('format.unknownLicense') : licenseLabel(license)}`
 }
 
 /** 数字千分位（按界面语言） / Thousands-separated number (per UI language) */

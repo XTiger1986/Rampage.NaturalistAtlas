@@ -34,7 +34,7 @@
 
     /** 数量缩写：1234 → 1.2k（y 轴刻度） */
     function compactNumber(value) {
-        if (value >= 10000) { return Math.round(value / 1000) + 'w'; }
+        if (value >= 10000) { return Number((value / 10000).toFixed(2)) + '万'; }
         if (value >= 1000) { return (value / 1000).toFixed(1) + 'k'; }
         return String(value);
     }
@@ -45,7 +45,7 @@
             ticks: {
                 color: TEXT_COLOR,
                 font: { size: 11 },
-                callback: function (v) { return compact ? compactNumber(v) : formatNumber(v); }
+                callback: function (v) { return compact ? compactNumber(v) : this.getLabelForValue(v); }
             },
             grid: { color: GRID_COLOR }
         };
@@ -53,7 +53,7 @@
 
     /** 通用 tooltip 回调：数值千分位 */
     var tooltipNumber = {
-        callbacks: { label: function (ctx) { return formatNumber(ctx.parsed.y != null ? ctx.parsed.y : ctx.parsed); } }
+        callbacks: { label: function (ctx) { return formatNumber(ctx.parsed[ctx.chart.options.indexAxis === 'y' ? 'x' : 'y']); } }
     };
 
     /** 通用 tooltip 回调：环形图显示「名目 数量 (百分比)」 */
@@ -190,20 +190,26 @@
         });
     }
 
-    function renderHealthTable(tbody, healthList, timeZoneLabel) {
+    function renderHealthTable(tbody, healthList) {
         // 全部经 esc() 转义：LastRunMessage 是源站/运行时原文，必须按纯文本渲染
         var html = '';
+        $('#dashHealthSummary').text(healthList.filter(function (item) { return item.RequiresAttention; }).length +
+            ' 项异常 / ' + healthList.length + ' 项任务');
         for (var i = 0; i < healthList.length; i++) {
             var item = healthList[i];
-            var ok = !!item.IsHealthy;
+            var dot = item.IsHealthy ? 'dash-health-dot--ok' : (item.RequiresAttention ? 'dash-health-dot--bad' : '');
+            var params = new URLSearchParams({ Source: item.SourceId, CityId: item.CityId, Task: item.TaskCode });
+            var time = item.LastRunTime;
+            if (time && !/(Z|[+-]\d\d:\d\d)$/i.test(time)) { time += 'Z'; }
             html += '<tr>'
-                + '<td><span title="' + esc(item.TaskCode) + '">' + esc(item.Task) + '</span></td>'
-                + '<td><span class="dash-health-dot ' + (ok ? 'dash-health-dot--ok' : 'dash-health-dot--bad') + '"></span>' + esc(item.LastRunStatusText) + '</td>'
-                + '<td>' + (item.LastRunTime ? new Date(item.LastRunTime + 'Z').toLocaleString('zh-CN') : '—') + '</td>'
+                + '<td>' + esc(item.SourceName) + '<br>' + esc(item.CityName) + '</td>'
+                + '<td><a href="/Sync/Log_List?' + esc(params.toString()) + '" title="查看该任务日志">' + esc(item.Task) + '</a></td>'
+                + '<td><span class="dash-health-dot ' + dot + '"></span>' + esc(item.LastRunStatusText) + '</td>'
+                + '<td>' + (time ? new Date(time).toLocaleString('zh-CN') : '—') + '</td>'
                 + '<td class="small">' + (item.LastRunMessage ? esc(item.LastRunMessage) : '-') + '</td>'
                 + '</tr>';
         }
-        if (!html) { html = '<tr><td colspan="4" class="sp-empty">暂无采集任务（等待采集端初始化）</td></tr>'; }
+        if (!html) { html = '<tr><td colspan="5" class="sp-empty">暂无采集任务（等待采集端初始化）</td></tr>'; }
         tbody.innerHTML = html;
     }
 
@@ -215,7 +221,7 @@
             // DashboardManagement: no-permission (4001) degrades to an empty dashboard instead of a
             // misleading "load failed" error
             if (jsonResult && jsonResult.Code === 4001) {
-                $('#dashHealthBody').html('<tr><td colspan="4" class="sp-empty">当前账号无运营看板权限，请联系管理员分配</td></tr>');
+                $('#dashHealthBody').html('<tr><td colspan="5" class="sp-empty">当前账号无运营看板权限，请联系管理员分配</td></tr>');
                 return;
             }
             if (!global.RPG.isSuccess(jsonResult) || !jsonResult.Data) {

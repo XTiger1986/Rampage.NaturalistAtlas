@@ -8,6 +8,12 @@
 
 ---
 
+### 运行与升级
+
+- [后台处置、权限与工单](../documents/ProductDocuments/NaturalistAtlas.Management.md)
+- [双源调度、断点与运行日志](../documents/ProductDocuments/NaturalistAtlas.Collector.md)
+- [数据库增量、部署顺序、回退和回归测试](../documents/DeploymentDocuments/Atlas-Upgrade-And-Verification.md)
+
 #### 目录结构
 
 ```

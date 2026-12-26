@@ -13,17 +13,19 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NSlider } from 'naive-ui'
 import { useQueryClient } from '@tanstack/vue-query'
-import { observationApi } from '@/api/atlas'
+import { pointsOptions } from '@/composables/queries'
 import { useFilterStore } from '@/stores/filter'
 import type { TimeUnit } from '@/stores/filter'
 import { useThemeStore } from '@/stores/theme'
 import { useUiStore } from '@/stores/ui'
+import { useMapViewStore } from '@/stores/mapView'
 import { tenDayMonth } from '@/utils/emergence'
 
 const { t } = useI18n()
 const filter = useFilterStore()
 const themeStore = useThemeStore()
 const ui = useUiStore()
+const mapView = useMapViewStore()
 const queryClient = useQueryClient()
 
 /** 每档播放时长（ms） / Per-step playback duration (ms) */
@@ -84,10 +86,8 @@ const script = computed(() => t(`season.script.${currentMonth.value}`))
 /** 预取下一档点位（queryKey 与 useObservationPoints 一致） / Prefetch the next step's points (queryKey matches useObservationPoints) */
 function prefetch(u: TimeUnit, from: number, to: number): void {
   const next = filter.previewQuery(u, from, to)
-  void queryClient.prefetchQuery({
-    queryKey: ['observation', 'points', next],
-    queryFn: () => observationApi.points(next)
-  })
+  if (ui.publicRevision === null || mapView.inGlobalView || !next.cityId || next.cityId <= 0) return
+  void queryClient.prefetchQuery(pointsOptions(next, ui.publicRevision))
 }
 
 /** 播放/暂停 / Play / pause */

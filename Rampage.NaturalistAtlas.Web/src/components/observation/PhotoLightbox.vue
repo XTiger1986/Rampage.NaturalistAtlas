@@ -20,13 +20,14 @@ import ProgressiveImage from '@/components/common/ProgressiveImage.vue'
 import { speciesName } from '@/utils/format'
 import { isReported } from '@/utils/reported'
 import { mapEngine } from '@/map/MapEngine'
+import { ApiError } from '@/api/http'
 
 const { t } = useI18n()
 const ui = useUiStore()
 const router = useRouter()
 const route = useRoute()
 
-const { data: obs, isLoading } = useObservationDetail(() => ui.lightboxId)
+const { data: obs, isLoading, error, refetch } = useObservationDetail(() => ui.lightboxId)
 
 /** 该观察是否已在本机举报过（localStorage 非响应式，在打开大图/举报框关闭时重估） / Whether this observation was reported on this device (localStorage is non-reactive; re-evaluated when the lightbox/report dialog opens or closes) */
 const reported = ref(false)
@@ -41,7 +42,8 @@ watch(
 /** 键盘切换：← 上一张 / → 下一张（仅在有列表上下文时生效） / Keyboard navigation: ← prev / → next (only with a list context) */
 useEventListener(window, 'keydown', (e) => {
   const ids = ui.lightboxIds
-  if (ui.lightboxId === null || !ids) {
+  if (ui.lightboxId === null || !ids || ui.reportId !== null || e.defaultPrevented
+    || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]'))) {
     return
   }
   const i = ids.indexOf(ui.lightboxId)
@@ -86,7 +88,17 @@ function gotoSpecies(): void {
 <template>
   <NModal v-model:show="show" :auto-focus="false" transform-origin="center">
     <div class="glass-panel mx-3 flex max-h-[92dvh] w-[min(980px,96vw)] flex-col overflow-hidden md:flex-row">
-      <NSpin v-if="isLoading || !obs" class="m-auto p-16" />
+      <div v-if="isLoading || error || !obs" class="m-auto flex flex-col items-center gap-4 p-8" role="status">
+        <NSpin v-if="isLoading" />
+        <template v-else>
+          <p v-if="error instanceof ApiError && error.code === 410">{{ t('obs.withdrawn') }}</p>
+          <template v-else>
+            <p>{{ t('obs.unavailable') }}</p>
+            <NButton size="small" @click="refetch()">{{ t('common.retry') }}</NButton>
+          </template>
+        </template>
+        <NButton size="small" @click="ui.closeObservation()">{{ t('common.close') }}</NButton>
+      </div>
       <template v-else>
         <!-- 大图（渐进加载：LQIP 垫底 + 进度反馈，就绪后淡入）。 / Main image (progressive loading: LQIP backdrop + progress feedback, fade-in when ready).
              容器必须有确定高度（h-[..dvh] 而非 max-h）：ProgressiveImage 内部为 h-full 百分比链， / The container needs a definite height (h-[..dvh], not max-h): ProgressiveImage is an h-full percentage chain,

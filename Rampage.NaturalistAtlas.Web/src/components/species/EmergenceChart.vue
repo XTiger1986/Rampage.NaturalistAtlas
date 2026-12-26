@@ -81,4 +81,11 @@ const option = computed(() => {
 
 <template>
   <VChart :option="option" autoresize class="h-52 w-full" />
+  <p class="mb-1 text-[11px] text-ink-2">
+    {{ t(data.dataSource === 'inatHistogram' ? 'phenology.histogramSource' : 'phenology.localSource') }}
+    <template v-if="data.coverageFrom && data.coverageTo"> · {{ data.coverageFrom }} – {{ data.coverageTo }}</template>
+    <span v-if="data.mode === 'history' && data.dataSource === 'local'" class="block text-warn">
+      {{ t(data.fallbackReason === 'researchOnly' ? 'phenology.researchFallback' : 'phenology.noHistory') }}
+    </span>
+  </p>
 </template>

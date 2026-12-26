@@ -59,8 +59,7 @@ const filtered = computed(() =>
               <template v-if="g.nearbyCount > 0">{{ t('gaps.nearby', { n: formatNumber(g.nearbyCount) }) }}</template>
               <template v-else>{{ t('gaps.nearbyUnknown') }}</template>
             </p>
-            <!-- 缺口代表图版权署名（源站 wanted 照片无作者名，仅协议） / License attribution for the gap's representative photo (upstream wanted photos carry no author name, license only) -->
-            <LicenseBadge v-if="g.photoSquareUrl && g.photoLicense != null" :license="g.photoLicense" compact />
+            <LicenseBadge v-if="g.photoSquareUrl" :license="g.photoLicense" :source-attribution="g.photoAttribution" />
           </div>
           <a
             :href="`https://www.inaturalist.org/taxa/${g.sourceTaxonId}`"

@@ -8,6 +8,7 @@
     List<SyncLog> dataList = Model!.DataList;
     DataPager DataPager = Model!.DataPager!;
     SyncLogAdminFilter dataFilter = Model!.DataFilter;
+    string returnQuery = Uri.EscapeDataString(Context.Request.QueryString.Value ?? "");
     List<Rampage.NaturalistAtlas.ManagementSite.Models.CityOption> cityList = ViewBag.CityList ?? new List<Rampage.NaturalistAtlas.ManagementSite.Models.CityOption>();
     Dictionary<int, string> cityNameDict = ViewBag.CityNameDict ?? new Dictionary<int, string>();
     List<string> taskOptions = Rampage.NaturalistAtlas.Model.Enums.SyncTaskCodes.All.ToList();
@@ -33,6 +34,7 @@
                          model='new EnumSelector<AtlasSource> { FormItemId = "seltSource", FormItemName = "Source", Css = "form-select", Style = "width:130px", DefaultText = "全部来源", DefaultValue = "", SelectedValue = dataFilter.Source }' />
                 <select name="CityId" class="form-select" style="width:120px">
                     <option value="">全部城市</option>
+                    <option value="0" selected="@(dataFilter.CityId == 0)">全局任务</option>
                     @foreach (var city in cityList)
                     {
                         <option value="@city.Id" selected="@(dataFilter.CityId == city.Id)">@city.DisplayName</option>
@@ -84,7 +86,7 @@
                             <td>@DateTimeTool.UtcToLocal(item.StartTime, ctz).ToCommonString()</td>
                             <td>
                                 <div>@EnumReader.GetText(item.Source)</div>
-                                <div class="text-muted small">@(cityNameDict.TryGetValue(item.CityId, out string? cityName) ? cityName : item.CityId.ToString())</div>
+                                <div class="text-muted small">@(item.CityId == 0 ? "全局任务" : cityNameDict.GetValueOrDefault(item.CityId, item.CityId.ToString()))</div>
                             </td>
                             <td><code class="sp-mono" title="@item.Task">@SyncTaskCodes.LabelOf(item.Task)</code></td>
                             <td>
@@ -92,10 +94,10 @@
                             </td>
                             <td>@item.RequestCount</td>
                             <td class="sp-mono">@item.InsertCount / @item.UpdateCount / @item.FailCount</td>
-                            <td>@(item.EndTime.HasValue ? (item.EndTime.Value - item.StartTime).ToString(@"mm\:ss") : "-")</td>
+                            <td>@(item.EndTime.HasValue ? (item.EndTime.Value - item.StartTime).ToString(@"hh\:mm\:ss") : "-")</td>
                             <td style="max-width:240px" class="small">@(string.IsNullOrWhiteSpace(item.Message) ? "-" : item.Message)</td>
                             <td class="text-nowrap">
-                                <a href="~/Sync/Log_Detail?LogId=@(item.Id)" class="btn btn-sm btn-info">
+                                <a href="~/Sync/Log_Detail?LogId=@(item.Id)&amp;returnQuery=@returnQuery" class="btn btn-sm btn-info">
                                     <i class="fa-solid fa-magnifying-glass me-1"></i>详情
                                 </a>
                             </td>

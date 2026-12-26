@@ -53,7 +53,7 @@ const ratio = computed(() => (props.max > 0 ? Math.max(4, (value.value / props.m
         <TaxonChip :code="item.iconicTaxon" compact />
       </div>
       <p class="truncate text-[11px] text-ink-3 italic">{{ item.scientificName }}</p>
-      <LicenseBadge v-if="item.photoSquareUrl && item.photoLicense != null" :license="item.photoLicense" compact />
+      <LicenseBadge v-if="item.photoSquareUrl" :license="item.photoLicense" :user-login="item.photoUserLogin" plain />
       <div v-if="ratio > 0" class="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
         <div class="h-full rounded-full" :style="{ width: `${ratio}%`, background: taxonColor(item.iconicTaxon, themeStore.theme) }" />
       </div>

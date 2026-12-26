@@ -52,11 +52,12 @@
   "CityInput.InatPlaceId.IntegerRange": "iNaturalist 地点ID必须大于等于{1}",
 
   "HandleReportInput.ReportId.Required": "请提供举报工单ID",
+  "HandleReportInput.Hide.Required": "请选择举报处理动作",
   "HandleReportInput.Remark.StringLength": "处理备注不能超过{1}个字符",
   "ObservationStatusInput.ObservationId.Required": "请提供观察ID",
   "ObservationStatusInput.Status.Required": "请选择观察状态",
-  "HideByAuthorInput.UserLogin.NotWhiteSpaceString": "观察者名不能为空",
-  "HideByAuthorInput.UserLogin.StringLength": "观察者名长度必须在{1}~{2}个字符之间",
+  "HideByAuthorInput.BatchId.NotWhiteSpaceString": "请先预览批次",
+  "HideByAuthorInput.SourceUserId.NotWhiteSpaceString": "请确认来源账号 ID",
 
   "CountryInput.Code.NotWhiteSpaceString": "国家代码不能为空",
   "CountryInput.Code.StringLength": "国家代码必须是{2}个字符（ISO 3166-1 alpha-2）",

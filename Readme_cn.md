@@ -4,21 +4,23 @@
 
 [English](Readme.md) | 简体中文
 
-**自然地图志**将真实世界的物种观察呈现在交互地图上。产品定位为**只读**的探索型应用——不做观察记录上传。MVP 首城为**北京**，后续将逐步扩展城市范围，乃至超越生物本身（地形、地质、天文气象等自然资源均为远期方向）。
+[三阶段升级与验证](documents/DeploymentDocuments/Atlas-Upgrade-And-Verification.md)包含已有数据库的六个增量脚本、发布顺序、隔离测试和采集回放实测。
+
+**自然地图志**是一张只读的自然探索地图，观察记录仍由用户在源站上传。打开分享链接时优先进入链接指定的已启用城市，找不到时依次使用后台配置的默认城市、首个已启用城市。
 
 ---
 
 ## 功能特性
 
-- 🗺 **地图探索** — MapLibre GL 地图 + 观察点位聚合（supercluster），点选地图上的城市或使用下拉框切换，支持时间滑块（月 / 旬双档）和类群 / 鉴定级别 / 仅看有图筛选
+- 🗺 **地图探索** — 支持按类群、月份或旬、鉴定级别和「仅看有图」组合筛选。地图聚合全城最多 8,000 个点，结果截断后缩小范围可按视野补查。列表跟随视野，全球视角可跨城市浏览。
 - **矢量底图**随前端提供全球陆地、湖泊、双语地名、国界、省州界和有数据覆盖的城市界线。浏览器缓存数据，街道与建筑详情可在图层菜单切换至 OpenFreeMap。
-- 🐦 **物种** — 物种榜（记录数最多 / 观察者最多 / 稀缺榜）、物种档案含祖先分类链与相似物种发现
-- 🌸 **物候** — 逐旬与逐月出现统计、物候矩阵（Top 物种 × 12 月，峰值月排序）、PNG 原生导出
-- 🏙 **城市总览** — 近 12 月记录趋势、类群构成、本月新星
-- 🎯 **集邮缺口** — 城市 Wanted 物种清单，助力集齐一座城市的"图鉴"
-- 🚩 **内容安全** — 公开举报入口 + 后台处置工作流（隐藏 / 恢复观察、结单）
-- 🛠 **管理后台** — 国家 / 省份 / 城市、分类单元、观察数据、举报工单、采集任务与日志、运营看板（Chart.js）
-- 🔄 **双源采集器** — 定时任务从 iNaturalist（API v2）与 GBIF（Occurrence API）同步：水位增量、时间窗回补、删除对账、限速与退避重试
+- 🐦 **物种** — 按记录数、观察者数或稀缺度（仅研究级）排序。分享链接保留搜索词、排序和页码，CSV 最多导出前 500 条。详情含照片墙、分类祖先链和相似物种。
+- 🌸 **物候** — 曲线标明数据来源和回退到本站记录的原因。全年矩阵按页面排序导出全部入选行，PNG 注明实际筛选口径。
+- 🏙 **城市总览** — 近 12 个月趋势、类群构成、本月新星，分别列出本站最近成功增量同步和源站最新发布时间。
+- 🎯 **集邮缺口** — 浏览周边已记录、本市尚未记录的物种。照片展示来源署名，授权未知时明确标注。
+- 🚩 **内容安全** — 观察详情支持举报。活动页面定期复核公开版本，返回前台立即复核。版本变化或复核超期时撤下旧记录并关闭大图。
+- 🛠 **管理后台** — 城市联动、分类、举报与运营看板。支持按来源账号或勾选记录预览、隐藏和撤销，任务参数与执行断点分开管理。
+- 🔄 **双源采集器** — iNaturalist 与 GBIF 独立调度，同源串行并优先执行增量。支持时间窗回补、隐私和删除复核、重试限流及未变数据跳过。
 
 ## 技术栈
 
@@ -52,15 +54,14 @@ Rampage.NaturalistAtlas/
 ### 环境要求
 
 - .NET 8 SDK
-- Node.js 20+
+- Node.js 推荐使用 24.x（24.15 及以上，兼容当前前端测试依赖）
 - PostgreSQL 14+
 
 ### 1. 数据库
 
-建两个库（业务库 + 后台库），并执行
-[`documents/DatabaseTablesDesign/`](documents/DatabaseTablesDesign/Readme.md) 下的 SQL 脚本：
+首次安装在两个空库中分别按文件名顺序执行[数据库脚本](documents/DatabaseTablesDesign/Readme.md)。已部署的数据库只执行对应版本之后的增量，旧建表脚本包含删表操作。
 
-- `NaturalistAtlas.TablesDesign` — 业务库：country / province / city / taxon / observation / sync_cursor / sync_log / report / emergence_stat / emergence_history / city_wanted_taxon，含地理种子数据（249 国家、357 省份、362 城市）
+- `NaturalistAtlas.TablesDesign` — 业务库：country / province / city / taxon / observation / observation_hide_batch / atlas_visibility / sync_cursor / sync_log / report / emergence_stat / emergence_history / emergence_history_refresh / city_wanted_taxon，含地理种子数据（249 国家、357 省份、362 城市）
 - `NaturalistAtlas.Management.TablesDesign` — 后台库：管理员、菜单、权限、设置、操作日志
 
 ### 2. 后端
@@ -85,10 +86,11 @@ dotnet test Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Tests
 
 ```bash
 cd Rampage.NaturalistAtlas.Web
-npm install
+npm ci --include=dev
 npm run dev        # http://localhost:5174
 npm run build      # 类型检查 + 生产构建，输出 dist/
 npm test           # Vitest
+node ../scripts/test-atlas-web.mjs  # 隔离浏览器回归，使用模拟 API、Chrome 和本机 5197 端口
 ```
 
 ### 4. 采集端
@@ -97,14 +99,15 @@ npm test           # Vitest
 dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Collector
 ```
 
-任务按 城市/数据源 调度，水位保存在 `sync_cursor`：增量同步、时间窗回补、分类档案刷新、删除对账、物候直方图聚合、Wanted 同步。一次性 Wanted 模式可用 `--run-wanted`。
+`sync_cursor` 分列保存配置版本、续采断点和水位。任务包括增量、回补、分类刷新、删除对账、物候和集邮缺口。执行 `--run-wanted` 后进程会继续等待，使用方式见[采集器说明](documents/ProductDocuments/NaturalistAtlas.Collector.md)。
 
 ## 公开 API（JSON）
 
 | 端点 | 说明 |
 | --- | --- |
-| `GET /api/geo/search` · `GET /api/geo/cities` | 地点搜索、城市列表 |
-| `GET /api/observation/points` · `GET /api/observation/list` | 地图点位、观察卡片分页 |
+| `GET /api/geo/search` · `GET /api/geo/cities` | 地点搜索、已启用城市列表 |
+| `GET /api/geo/public-state` | 公开版本、复核有效期与默认城市 ID |
+| `GET /api/observation/points` · `GET /api/observation/list` · `GET /api/observation/{id}` | 城市或视野点位、观察卡片分页、观察详情 |
 | `GET /api/species/rank` · `GET /api/species/{id}` · `GET /api/species/{id}/similar` · `GET /api/species/{id}/emergence` | 物种榜、详情、相似物种、物候序列 |
 | `GET /api/taxon/{id}/ancestors` | 分类祖先链 |
 | `GET /api/phenology/matrix` | 物候矩阵（Top 物种 × 12 月） |
@@ -117,6 +120,10 @@ dotnet run --project Rampage.NaturalistAtlas.Net/Rampage.NaturalistAtlas.Collect
 C# 规范由 [.editorconfig](Rampage.NaturalistAtlas.Net/.editorconfig) 固化：类型/成员 Pascal 命名、局部变量驼峰、常量 `UPPER_SNAKE_CASE`、4 空格缩进、花括号独占一行且不可省略、using 字母音序、单行单语句，以及 Service/DAO 命名规约（`Get…` / `…List` / `…Count` / `Save…` / `Remove/Delete` / `Update…`）。SQL 只允许写在 DAL 层。
 
 ## 文档
+
+- [后台操作与权限](documents/ProductDocuments/NaturalistAtlas.Management.md)
+- [采集任务与断点](documents/ProductDocuments/NaturalistAtlas.Collector.md)
+- [部署与运维](documents/DeploymentDocuments/NaturalistAtlas.DeploymentDocument.md)
 
 - 产品文档：[documents/ProductDocuments/NaturalistAtlas.ProductDocument.md](documents/ProductDocuments/NaturalistAtlas.ProductDocument.md)
 - 前端设计文档：[documents/ProductDocuments/NaturalistAtlas.FrontendDesignDocument.md](documents/ProductDocuments/NaturalistAtlas.FrontendDesignDocument.md)

@@ -94,6 +94,7 @@
   "SyncLogStatus.Success": "成功",
   "SyncLogStatus.Failed": "失败",
   "SyncLogStatus.CircuitSkipped": "熔断跳过",
+  "SyncLogStatus.Superseded": "已被替代",
   "IconicTaxon.Reptiles": "爬行动物",
   "AtlasLicense.Pdm": "PDM（公有领域标记）",
   "RecordBasis.HumanObservation": "人类观察",

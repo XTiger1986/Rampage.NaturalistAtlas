@@ -4,6 +4,14 @@ using System;
 
 namespace Rampage.NaturalistAtlas.Model.Dto
 {
+    /// <summary>管理端城市选项。列表与批量校验不加载边界几何。</summary>
+    public class AdminCityOptionDto
+    {
+        public int Id { get; set; }
+        public bool Enabled { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+    }
+
     /// <summary>
     /// 城市保存输入（管理后台，Id&lt;=0 新增否则更新）
     /// City save input (admin site; Id&lt;=0 means create, otherwise update)
@@ -25,6 +33,9 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// 省级行政区Id（可空：城市国家或数据缺失） / Province id (nullable for city-states or missing data)
         /// </summary>
         public int? ProvinceId { get; set; }
+
+        /// <summary>仅在管理员确认主动解除原关联时设为 true。</summary>
+        public bool ClearProvince { get; set; }
 
         /// <summary>
         /// 城市名称（中文）/ City name (Chinese)

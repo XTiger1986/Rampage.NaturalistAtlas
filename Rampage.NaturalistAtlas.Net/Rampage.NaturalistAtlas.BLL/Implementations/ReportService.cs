@@ -83,82 +83,36 @@ namespace Rampage.NaturalistAtlas.BLL
         /// <inheritdoc/>
         public R HandleReport(HandleReportInput input, int adminId)
         {
-            if (input == null || string.IsNullOrWhiteSpace(input.ReportId))
+            if (input == null || string.IsNullOrWhiteSpace(input.ReportId) || adminId <= 0)
             {
                 return R.Failure("参数无效");
             }
-            Report? report = ReportDao.SelectById(input.ReportId);
-            if (report == null)
+            if (!input.Hide.HasValue)
             {
-                return R.Failure("指定的举报不存在");
+                return R.Failure("请选择处理动作");
             }
-            if (report.Status != ReportStatus.Pending)
+            if (input.Remark?.Length > 500)
             {
-                return R.Failure("该举报已处理，不能重复操作");
-            }
-
-            Observation? observation = string.IsNullOrEmpty(report.ObservationId)
-                ? null
-                : ObservationDao.SelectById(report.ObservationId!);
-
-            ReportStatus targetStatus = input.Hide ? ReportStatus.Hidden : ReportStatus.Rejected;
-
-            // 隐藏路径：观察置隐藏 + 举报结单，两表同事务（同库 Dao 共享一个事务）
-            if (input.Hide)
-            {
-                if (observation == null)
-                {
-                    return R.Failure("对应的观察不存在（可能已被清理），请选择驳回结单");
-                }
-                if (observation.Status == ObservationStatus.SourceDeleted)
-                {
-                    return R.Failure("对应观察已被源站删除，无需隐藏，请选择驳回结单");
-                }
-
-                BeginTransaction(ObservationDao, System.Data.IsolationLevel.ReadCommitted);
-                try
-                {
-                    UpdateFields<Observation> observationFields = new();
-                    observationFields.Set(m => m.Status, ObservationStatus.Hidden);
-                    observationFields.Set(m => m.UpdateTime, UtcNow);
-                    if (!ObservationDao.UpdateById(observation.Id, observationFields))
-                    {
-                        RollbackTransaction();
-                        return R.Failure("隐藏观察失败");
-                    }
-
-                    UpdateFields<Report> reportFields = new();
-                    reportFields.Set(m => m.Status, targetStatus);
-                    reportFields.Set(m => m.HandleAdminId, adminId);
-                    reportFields.Set(m => m.HandleTime, UtcNow);
-                    reportFields.Set(m => m.HandleRemark, input.Remark);
-                    reportFields.Set(m => m.UpdateTime, UtcNow);
-                    if (!ReportDao.UpdateById(report.Id, reportFields))
-                    {
-                        RollbackTransaction();
-                        return R.Failure("举报结单失败");
-                    }
-
-                    CommitTransaction();
-                    // 隐藏落地即失效公开站缓存前缀（验收"5 分钟内不可见"，缓存 TTL 本身 10 分钟）
-                    RemoveWebCacheByPrefix(Rampage.NaturalistAtlas.Common.CacheKeys.PUBLIC_PREFIX);
-                    return R.Success();
-                }
-                catch (Exception)
-                {
-                    RollbackTransaction();
-                    throw;
-                }
+                return R.Failure("处理备注不能超过 500 字");
             }
 
-            // 驳回路径：仅举报结单
-            UpdateFields<Report> rejectFields = new();
-            rejectFields.Set(m => m.Status, targetStatus);
-            rejectFields.Set(m => m.HandleAdminId, adminId);
-            rejectFields.Set(m => m.HandleTime, UtcNow);
-            rejectFields.Set(m => m.HandleRemark, input.Remark);
-            rejectFields.Set(m => m.UpdateTime, UtcNow);
-            return ReportDao.UpdateById(report.Id, rejectFields) ? R.Success() : R.Failure();
+            bool hide = input.Hide.Value;
+            if (!ReportDao.HandlePending(input.ReportId, hide, input.Remark ?? string.Empty, adminId))
+            {
+                Report? current = GetReport(input.ReportId);
+                if (current == null)
+                {
+                    return R.Failure("指定的举报不存在");
+                }
+                return current.Status == ReportStatus.Pending
+                    ? R.Failure("对应观察已下线或不存在，无法隐藏。请刷新后选择驳回结单")
+                    : R.Failure("该工单已处理，未重复操作。请返回列表查看结果");
+            }
+            if (hide)
+            {
+                RemoveWebCacheByPrefix(Rampage.NaturalistAtlas.Common.CacheKeys.PUBLIC_PREFIX);
+            }
+            return R.Success();
         }
     }
 }

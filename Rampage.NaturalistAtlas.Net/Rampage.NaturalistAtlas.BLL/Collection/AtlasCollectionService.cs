@@ -11,6 +11,7 @@ using Rampage.NaturalistAtlas.Model.Po;
 using Rampage.Utilities;
 using Rampage.Web;
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -31,23 +32,11 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <summary>iNat 对账单批 id 数 / iNat deletion-check ids per batch call</summary>
         private const int INAT_ID_BATCH_SIZE = 100;
 
-        /// <summary>GBIF 单查询条数上限（超出必须切片）/ GBIF per-query record ceiling (slicing mandatory beyond it)</summary>
-        private const long GBIF_QUERY_CEILING = 100000;
-
         /// <summary>分类刷新每批条数 / Taxon refresh batch size</summary>
         private const int TAXON_REFRESH_BATCH_SIZE = 100;
 
-        /// <summary>iNat 增量水位回退安全窗（分钟）：吸收排序乱序与边界抖动 / iNat watermark safety pullback in minutes (absorbs ordering jitter)</summary>
-        private const int WATERMARK_SAFETY_MINUTES = 5;
-
-        /// <summary>iNat 增量首跑回看时长（小时）/ iNat increment look-back hours on first run</summary>
-        private const int FIRST_RUN_LOOKBACK_HOURS = 2;
-
         /// <summary>集邮缺口单轮请求预算（每城至少 13 请求，翻页时更多；城市多时靠 CityIndex 轮转续跑）/ Collection-gap request budget per run (≥13 per city with paging; rotation continues larger sets)</summary>
         private const int WANTED_REQUEST_BUDGET = 91;
-
-        /// <summary>wanted 端点单页条数（v1 显式 per_page=100；源站若压得更低则按短页判停）/ wanted endpoint page size (explicit v1 per_page=100; a lower server-side cap stops paging via short-page detection)</summary>
-        private const int WANTED_PAGE_SIZE = 100;
 
         [Auto]
         protected ISyncLogDao SyncLogDao = default!;
@@ -80,11 +69,7 @@ namespace Rampage.NaturalistAtlas.Collection
         /// find-or-insert (unique-key violation); serializing per source removes the race while
         /// keeping different sources parallel
         /// </summary>
-        private static readonly Dictionary<AtlasSource, SemaphoreSlim> SOURCE_LOCKS = new Dictionary<AtlasSource, SemaphoreSlim>
-        {
-            [AtlasSource.INaturalist] = new SemaphoreSlim(1, 1),
-            [AtlasSource.Gbif] = new SemaphoreSlim(1, 1)
-        };
+        private static readonly SourceRunCoordinator RUNS = new SourceRunCoordinator();
 
         /// <summary>
         /// 双通道进度输出：控制台紧凑单行（运行可观测），文件日志完整上下文（排障）
@@ -103,12 +88,24 @@ namespace Rampage.NaturalistAtlas.Collection
             public City? City;
             public SyncCursor Cursor = default!;
             public JsonObject Config = new JsonObject();
+            public JsonObject Progress = new JsonObject();
+            public TaskRunResult Result = default!;
         }
 
         /// <summary>任务运行结果（成功路径回填日志与水位）/ Task-run result (feeds the log and watermark on success)</summary>
         private class TaskRunResult
         {
-            public int RequestCount;
+            public SourceApiClient? Api;
+            public int RequestCount => Api?.RequestCount ?? 0;
+            public int RequestFailCount => Api?.RequestFailCount ?? 0;
+            public long RateWaitMs => Api?.RateWaitMs ?? 0;
+            public long LockWaitMs;
+            public int ReturnedCount;
+            public int DuplicateCount;
+            public int FilteredCount;
+            public int UnchangedCount;
+            public int PageCount;
+            public long PageElapsedMs;
             public int InsertCount;
             public int UpdateCount;
             public int FailCount;
@@ -123,34 +120,21 @@ namespace Rampage.NaturalistAtlas.Collection
             public Taxon Taxon = default!;
         }
 
-        /// <summary>回补窗口状态 / Backfill window state</summary>
-        private class BackfillWindow
-        {
-            public DateOnly From;
-            public DateOnly To;
-            public DateOnly SliceStart;
-            public DateOnly SliceEnd;
-            public int SliceDays;
-            public bool Done;
-            public long ResumeId;
-            public int ResumeOffset;
-        }
-
         #region 对外入口
 
         /// <inheritdoc/>
         public async Task RunIncrementAsync(AtlasSource source, int cityId)
         {
             await RunTaskAsync(source, cityId, SyncTaskCodes.Increment, ctx =>
-                source == AtlasSource.INaturalist ? RunInatIncrementAsync(ctx) : RunGbifIncrementAsync(ctx));
+                source == AtlasSource.INaturalist ? RunInatIncrementAsync(ctx) : RunGbifWindowAsync(ctx, true));
         }
 
         /// <inheritdoc/>
         public async Task RunBackfillSliceAsync(AtlasSource source, int cityId)
         {
             await RunTaskAsync(source, cityId, SyncTaskCodes.Backfill, ctx =>
-                source == AtlasSource.INaturalist ? RunInatBackfillSliceAsync(ctx) : RunGbifBackfillSliceAsync(ctx),
-                silentWhen: IsBackfillDone);
+                source == AtlasSource.INaturalist ? RunInatBackfillSliceAsync(ctx) : RunGbifWindowAsync(ctx, false),
+                silentWhen: ctx => CollectionWindow.IsBackfillDone(ctx.Config, ctx.Progress, DateOnly.FromDateTime(UtcNow)));
         }
 
         /// <inheritdoc/>
@@ -185,289 +169,174 @@ namespace Rampage.NaturalistAtlas.Collection
             return ParseCollectionCities(SettingService.GetSettingFromCache<GeneralSetting>()).ConvertAll(c => c.Id);
         }
 
+        /// <inheritdoc/>
+        public List<int> GetPendingBackfillCityIds(AtlasSource source, List<int> cityIds)
+        {
+            return SyncCursorDao.GetPendingBackfillCityIds(source, cityIds, DateOnly.FromDateTime(UtcNow));
+        }
+
+        /// <inheritdoc/>
+        public int UpdateInterruptedRuns()
+        {
+            return SyncLogDao.UpdateStaleRunningFailed(UtcNow.AddHours(-1), RUNS.ActiveIds);
+        }
+
         #endregion
 
         #region 任务执行体
 
-        /// <summary>
-        /// iNat 增量：updated_since 时间窗 + id 升序翻页。
-        /// 断点续扫：页预算耗尽时不推水位，把 IncLastId/IncSince 存进 config，下轮继续扫完同一窗口；
-        /// 只有窗口扫尽（短页/空页）才推进水位——否则按 id 排序未取到的页里 updated_at 较小的记录会永久漏采
-        /// iNat increment: updated_since window + ascending-id paging. On page-budget exhaustion the
-        /// watermark does NOT advance; IncLastId/IncSince persist into config and the next run finishes the
-        /// same window. The watermark advances only when the window is fully swept, or records with small
-        /// updated_at on unfetched pages would be lost forever
-        /// </summary>
+        /// <summary>按 ID 翻页，跨轮保存同一次扫描的起点和最大更新时间。</summary>
         private async Task<TaskRunResult> RunInatIncrementAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             InatApiClient api = new InatApiClient(ctx.Setting.InatApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
-            long lastId = ReadConfigLong(ctx.Config, "IncLastId", 0);
-            DateTime? resumeSince = ReadConfigDateTime(ctx.Config, "IncSince");
-            DateTime since = resumeSince ?? ctx.Cursor.Watermark ?? UtcNow.AddHours(-FIRST_RUN_LOOKBACK_HOURS);
-            bool resumed = resumeSince.HasValue;
-            DateTime? maxUpdated = null;
-            int batchSize = ReadConfigInt(ctx.Config, "BatchSize", 200);
+            result.Api = api;
             DateTime now = UtcNow;
-            bool windowSwept = false;
-
+            InatIncrementScan scan = new InatIncrementScan(ctx.Progress, ctx.Cursor.Watermark, now);
+            int batchSize = Math.Clamp(ReadConfigInt(ctx.Config, "BatchSize", 200), 1, 200);
+            bool swept = false;
             for (int page = 1; page <= MAX_PAGES_PER_RUN; page++)
             {
                 Dictionary<string, object?> query = BuildInatBaseQuery(ctx.City!, batchSize);
-                query["updated_since"] = since.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-                if (lastId > 0)
+                query["updated_since"] = scan.Since.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                if (scan.LastId > 0)
                 {
-                    query["id_above"] = lastId;
+                    query["id_above"] = scan.LastId;
                 }
-
+                long pageStart = Stopwatch.GetTimestamp();
                 InatObservationsResponse? response = await api.FetchObservationsAsync(query);
-                result.RequestCount = api.RequestCount;
-                List<InatObservationDto>? rows = response?.Results;
-                if (rows == null || rows.Count == 0)
-                {
-                    windowSwept = true;
-                    break;
-                }
-
+                List<InatObservationDto> rows = scan.ReadPage(response, batchSize);
                 IngestInatBatch(rows, ctx.Cursor.CityId, now, result);
-                foreach (InatObservationDto row in rows)
-                {
-                    if (row.Id > lastId)
-                    {
-                        lastId = row.Id.Value;
-                    }
-                    DateTime? updated = InatMapper.ParseUtcDateTime(row.UpdatedAt);
-                    if (updated.HasValue && (maxUpdated == null || updated > maxUpdated))
-                    {
-                        maxUpdated = updated;
-                    }
-                }
-                LogInfo($"[iNat增量] 城市{ctx.Cursor.CityId} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} id>{lastId}");
+                scan.Save(ctx.Progress, ctx.Cursor.Watermark, false);
+                CommitPage(ctx, pageStart);
+                LogInfo($"[iNat增量] 城市{ctx.Cursor.CityId} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} id>{scan.LastId}");
                 if (rows.Count < batchSize)
                 {
-                    windowSwept = true;
+                    swept = true;
                     break;
                 }
             }
-
-            if (windowSwept)
-            {
-                // 窗口扫尽：清断点、推水位（带安全回退，吸收 updated_at 乱序，重复行由 upsert 幂等吸收）
-                RemoveConfigKey(ctx.Config, "IncLastId");
-                RemoveConfigKey(ctx.Config, "IncSince");
-                if (maxUpdated.HasValue)
-                {
-                    DateTime candidate = maxUpdated.Value.AddMinutes(-WATERMARK_SAFETY_MINUTES);
-                    if (ctx.Cursor.Watermark == null || candidate > ctx.Cursor.Watermark)
-                    {
-                        result.NewWatermark = candidate;
-                    }
-                }
-                result.Message = $"{(resumed ? "续扫完成 " : string.Empty)}新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} 请求{result.RequestCount}";
-            }
-            else
-            {
-                // 页预算耗尽：持久化断点（水位不动），下轮接着扫
-                ctx.Config["IncLastId"] = lastId;
-                ctx.Config["IncSince"] = since.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-                result.Message = $"窗口未扫尽已存断点(id>{lastId}) 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} 请求{result.RequestCount}";
-            }
+            result.NewWatermark = scan.Save(ctx.Progress, ctx.Cursor.Watermark, swept);
+            string state = swept ? "扫描完成" : $"已存断点(id>{scan.LastId})";
+            result.Message = $"{state} 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} 请求{result.RequestCount}";
             return result;
         }
 
-        /// <summary>
-        /// GBIF 增量：滚动 eventDate 窗（无 updated 过滤），upsert 幂等去重。
-        /// 窗口端点持久化：断点扫描期间把 IncWindowEnd 锚定进 config——窗口若每轮随 now 滑动，
-        /// 持久 offset 会指向错位的结果流（滑入头部的新记录被跳过）；只有窗口扫尽才重锚到当天
-        /// 断点续扫：窗口大于单轮页预算时把 IncOffset 存进 config，下轮从该偏移继续翻页，
-        /// 翻到 endOfRecords 才归零——否则每轮都从头拉前几页，后面的页永远翻不到
-        /// GBIF increment: rolling eventDate window, deduped by idempotent upsert. The window end
-        /// anchors into config (IncWindowEnd) while a resume offset exists — a window sliding with
-        /// now every run would misalign the persisted offset (records slipping in at the head get
-        /// skipped); it re-anchors to today only after the window is fully swept.
-        /// Resume: on page-budget exhaustion IncOffset persists and the next run continues there,
-        /// resetting only at endOfRecords, or pages beyond the budget would never be reached
-        /// </summary>
-        private async Task<TaskRunResult> RunGbifIncrementAsync(TaskRunContext ctx)
-        {
-            TaskRunResult result = new TaskRunResult();
-            GbifApiClient api = new GbifApiClient(ctx.Setting.GbifApiBaseUrl, ctx.Setting.GbifRateLimitPerMinute);
-            int windowDays = ReadConfigInt(ctx.Config, "WindowDays", 45);
-            int maxPages = ReadConfigInt(ctx.Config, "MaxPagesPerRun", 20);
-            int pageSize = Math.Min(ReadConfigInt(ctx.Config, "BatchSize", GbifApiClient.MAX_PAGE_SIZE), GbifApiClient.MAX_PAGE_SIZE);
-            DateTime now = UtcNow;
-            // 窗口终点锚定：无锚时取今天并写入 config；有锚（断点续扫中）沿用，保证 offset 语义一致
-            // Window-end anchoring: today when unanchored (then persisted); reused while resuming so the offset stays meaningful
-            bool anchored = ctx.Config.ContainsKey("IncWindowEnd");
-            DateOnly windowEnd = anchored ? ReadConfigDate(ctx.Config, "IncWindowEnd", DateOnly.FromDateTime(now)) : DateOnly.FromDateTime(now);
-            if (!anchored)
-            {
-                ctx.Config["IncWindowEnd"] = windowEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            }
-            string eventDate = $"{windowEnd.AddDays(-windowDays):yyyy-MM-dd},{windowEnd:yyyy-MM-dd}";
-
-            int offset = ReadConfigInt(ctx.Config, "IncOffset", 0);
-            bool resumed = offset > 0;
-            bool windowSwept = false;
-            for (int page = 1; page <= maxPages; page++)
-            {
-                GbifSearchResponse? response = await api.SearchOccurrencesAsync(BuildGbifQuery(ctx.City!, eventDate, pageSize, offset));
-                result.RequestCount = api.RequestCount;
-                List<GbifOccurrenceDto>? rows = response?.Results;
-                if (rows == null || rows.Count == 0)
-                {
-                    windowSwept = true;
-                    break;
-                }
-
-                IngestGbifBatch(rows, ctx.Cursor.CityId, now, result);
-                offset += rows.Count;
-                LogInfo($"[GBIF增量] 城市{ctx.Cursor.CityId} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} 偏移{offset}");
-                if (response?.EndOfRecords == true || rows.Count < pageSize)
-                {
-                    windowSwept = true;
-                    break;
-                }
-            }
-
-            if (windowSwept)
-            {
-                RemoveConfigKey(ctx.Config, "IncOffset");
-                // 窗口扫尽：解除锚定，下轮以当天重开新窗（滚动窗语义；重复行由 upsert 幂等吸收）
-                // Window swept: lift the anchor so the next run opens a fresh window at today (rolling
-                // window semantics; overlaps are absorbed by the idempotent upsert)
-                RemoveConfigKey(ctx.Config, "IncWindowEnd");
-            }
-            else
-            {
-                ctx.Config["IncOffset"] = offset;
-            }
-
-            // GBIF 无增量水位语义：记上次成功时刻供诊断展示
-            result.NewWatermark = now;
-            result.Message = $"滚动窗{windowDays}天{(resumed ? "(续扫)" : string.Empty)}{(windowSwept ? string.Empty : $" 窗口未扫尽已存断点(偏移{offset})")} 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} 请求{result.RequestCount}";
-            return result;
-        }
-
-        /// <summary>iNat 回补切片：d1/d2 时间窗 + id_above 断点翻页，切片完推进 BfNextDate / iNat backfill slice: d1/d2 window + resumable id_above paging; BfNextDate advances per finished slice</summary>
+        /// <summary>iNat 回补日窗，页预算耗尽时将日期边界与最后 ID 一同保存。</summary>
         private async Task<TaskRunResult> RunInatBackfillSliceAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
-            BackfillWindow window = ResolveBackfillWindow(ctx);
-            if (window.Done)
-            {
-                result.Message = "回补已完成 / backfill done";
-                return result;
-            }
-
-            InatApiClient api = new InatApiClient(ctx.Setting.InatApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
-            int batchSize = ReadConfigInt(ctx.Config, "BatchSize", 200);
+            TaskRunResult result = ctx.Result;
             DateTime now = UtcNow;
-            long lastId = window.ResumeId;
-            bool windowExhausted = false;
-
+            CollectionWindow window = CollectionWindow.Resolve(ctx.Config, ctx.Progress, DateOnly.FromDateTime(now), false);
+            InatApiClient api = new InatApiClient(ctx.Setting.InatApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
+            result.Api = api;
+            int batchSize = Math.Clamp(ReadConfigInt(ctx.Config, "BatchSize", 200), 1, 200);
+            long lastId = window.LastId;
+            bool swept = false;
             for (int page = 1; page <= MAX_PAGES_PER_RUN; page++)
             {
                 Dictionary<string, object?> query = BuildInatBaseQuery(ctx.City!, batchSize);
-                query["d1"] = window.SliceStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                query["d2"] = window.SliceEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                query["d1"] = window.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                query["d2"] = window.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 if (lastId > 0)
                 {
                     query["id_above"] = lastId;
                 }
-
+                long pageStart = Stopwatch.GetTimestamp();
                 InatObservationsResponse? response = await api.FetchObservationsAsync(query);
-                result.RequestCount = api.RequestCount;
-                List<InatObservationDto>? rows = response?.Results;
-                if (rows == null || rows.Count == 0)
-                {
-                    windowExhausted = true;
-                    break;
-                }
-
+                List<InatObservationDto> rows = CollectionWindow.ValidateInat(response, lastId, batchSize);
                 IngestInatBatch(rows, ctx.Cursor.CityId, now, result);
-                foreach (InatObservationDto row in rows)
+                if (rows.Count > 0)
                 {
-                    if (row.Id > lastId)
-                    {
-                        lastId = row.Id.Value;
-                    }
+                    lastId = rows[^1].Id!.Value;
                 }
-                LogInfo($"[iNat回补] 城市{ctx.Cursor.CityId} 切片{window.SliceStart:MM-dd}~{window.SliceEnd:MM-dd} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} id>{lastId}");
+                window.Save(ctx.Progress, lastId);
+                CommitPage(ctx, pageStart);
+                LogInfo($"[iNat回补] 城市{ctx.Cursor.CityId} 切片{window.EventDate} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} id>{lastId}");
                 if (rows.Count < batchSize)
                 {
-                    windowExhausted = true;
+                    swept = true;
                     break;
                 }
             }
-
-            AdvanceBackfillProgress(ctx, window, windowExhausted, lastId, 0);
-            result.Message = $"切片{window.SliceStart:yyyy-MM-dd}~{window.SliceEnd:yyyy-MM-dd} {(windowExhausted ? "完成" : "续采中")} 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount}";
+            if (swept)
+            {
+                window.Advance(ctx.Progress);
+            }
+            else
+            {
+                window.Save(ctx.Progress, lastId);
+            }
+            result.Message = $"切片{window.EventDate} {(swept ? "完成" : "续采中")} 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount}";
             return result;
         }
 
-        /// <summary>GBIF 回补切片：eventDate 区间 + offset 断点翻页；单窗超限自动对半缩窗 / GBIF backfill slice: eventDate range + resumable offset paging; oversized windows auto-halve</summary>
-        private async Task<TaskRunResult> RunGbifBackfillSliceAsync(TaskRunContext ctx)
+        /// <summary>GBIF 回补和滚动增量共享分页、截断检查及超限拆窗。回补每轮仅处理一个切片。</summary>
+        private async Task<TaskRunResult> RunGbifWindowAsync(TaskRunContext ctx, bool increment)
         {
-            TaskRunResult result = new TaskRunResult();
-            BackfillWindow window = ResolveBackfillWindow(ctx);
-            if (window.Done)
-            {
-                result.Message = "回补已完成 / backfill done";
-                return result;
-            }
-
+            TaskRunResult result = ctx.Result;
             GbifApiClient api = new GbifApiClient(ctx.Setting.GbifApiBaseUrl, ctx.Setting.GbifRateLimitPerMinute);
-            int pageSize = Math.Min(ReadConfigInt(ctx.Config, "BatchSize", GbifApiClient.MAX_PAGE_SIZE), GbifApiClient.MAX_PAGE_SIZE);
+            result.Api = api;
+            int maxPages = increment ? Math.Max(1, ReadConfigInt(ctx.Config, "MaxPagesPerRun", 20)) : MAX_PAGES_PER_RUN;
+            int pageSize = Math.Clamp(ReadConfigInt(ctx.Config, "BatchSize", GbifApiClient.MAX_PAGE_SIZE), 1, GbifApiClient.MAX_PAGE_SIZE);
             DateTime now = UtcNow;
-            string eventDate = $"{window.SliceStart:yyyy-MM-dd},{window.SliceEnd:yyyy-MM-dd}";
-            int offset = window.ResumeOffset;
-            long? totalCount = null;
-
-            for (int page = 1; page <= MAX_PAGES_PER_RUN; page++)
+            DateOnly today = DateOnly.FromDateTime(now);
+            CollectionWindow window = CollectionWindow.Resolve(ctx.Config, ctx.Progress, today, increment);
+            int offset = window.Offset;
+            string state = "续采中";
+            for (int page = 1; page <= maxPages; page++)
             {
-                GbifSearchResponse? response = await api.SearchOccurrencesAsync(BuildGbifQuery(ctx.City!, eventDate, pageSize, offset));
-                result.RequestCount = api.RequestCount;
-                if (response?.Count > GBIF_QUERY_CEILING)
+                int limit = (int)Math.Min(pageSize, GbifApiClient.MAX_QUERY_RECORDS - offset);
+                if (limit < 1)
                 {
-                    // 单窗超限：对半缩窗留给下个节拍重试（同窗断点作废）
-                    int halved = Math.Max(window.SliceDays / 2, 1);
-                    ctx.Config["SliceDays"] = halved;
-                    RemoveConfigKey(ctx.Config, "BfLastOffset");
-                    result.Message = $"单窗命中{response?.Count}超上限，切片步长缩至{halved}天";
-                    return result;
+                    throw new InvalidOperationException($"GBIF {window.EventDate} 断点偏移 {offset} 超出查询上限");
                 }
-                totalCount = response?.Count ?? totalCount;
-
-                List<GbifOccurrenceDto>? rows = response?.Results;
-                if (rows == null || rows.Count == 0)
+                long pageStart = Stopwatch.GetTimestamp();
+                GbifSearchResponse? response = await api.SearchOccurrencesAsync(BuildGbifQuery(ctx.City!, window.EventDate, limit, offset));
+                List<GbifOccurrenceDto> rows = CollectionWindow.ValidateGbif(response, offset, limit);
+                if (response!.Count > GbifApiClient.MAX_QUERY_RECORDS)
                 {
-                    AdvanceBackfillProgress(ctx, window, true, 0, offset);
-                    result.Message = $"切片{window.SliceStart:yyyy-MM-dd}~{window.SliceEnd:yyyy-MM-dd} 完成 新增{result.InsertCount} 更新{result.UpdateCount}";
-                    return result;
+                    window = window.Halve();
+                    offset = 0;
+                    window.Save(ctx.Progress);
+                    state = $"单窗超限，缩至{window.Days}天";
+                    LogInfo($"[GBIF] 城市{ctx.Cursor.CityId} {state}");
+                    continue;
                 }
-
                 IngestGbifBatch(rows, ctx.Cursor.CityId, now, result);
                 offset += rows.Count;
-                LogInfo($"[GBIF回补] 城市{ctx.Cursor.CityId} 切片{window.SliceStart:MM-dd}~{window.SliceEnd:MM-dd} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} 偏移{offset}/{totalCount}");
-                if (response?.EndOfRecords == true || rows.Count < pageSize || (totalCount.HasValue && offset >= totalCount.Value))
+                state = $"续采中(已拉{offset})";
+                LogInfo($"[GBIF] 城市{ctx.Cursor.CityId} 切片{window.EventDate} 第{page}页 取{rows.Count}条 累计新增{result.InsertCount} 更新{result.UpdateCount} 偏移{offset}/{response.Count}");
+                if (response.EndOfRecords == true)
                 {
-                    AdvanceBackfillProgress(ctx, window, true, 0, offset);
-                    result.Message = $"切片{window.SliceStart:yyyy-MM-dd}~{window.SliceEnd:yyyy-MM-dd} 完成 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount}";
-                    return result;
+                    bool done = window.Advance(ctx.Progress);
+                    CommitPage(ctx, pageStart);
+                    state = done ? "窗口完成" : "切片完成";
+                    if (done || !increment || page == maxPages)
+                    {
+                        break;
+                    }
+                    window = CollectionWindow.Resolve(ctx.Config, ctx.Progress, today, true);
+                    offset = window.Offset;
+                }
+                else
+                {
+                    window.Save(ctx.Progress, offset: offset);
+                    CommitPage(ctx, pageStart);
                 }
             }
-
-            AdvanceBackfillProgress(ctx, window, false, 0, offset);
-            result.Message = $"切片{window.SliceStart:yyyy-MM-dd}~{window.SliceEnd:yyyy-MM-dd} 续采中(已拉{offset}) 新增{result.InsertCount} 更新{result.UpdateCount}";
+            // GBIF 无更新时间水位，增量成功时间仅用于诊断。
+            result.NewWatermark = increment ? now : null;
+            result.Message = $"切片{window.EventDate} {state} 新增{result.InsertCount} 更新{result.UpdateCount} 失败{result.FailCount} 请求{result.RequestCount}";
             return result;
         }
 
-        /// <summary>iNat 删除对账：批量 id 查询，缺席即下线 / iNat deletion check: batch id lookups; absent ids go offline</summary>
+        /// <summary>iNat 删除对账：批量 id 查询，逐条确认缺席后下线 / Verify absence before withdrawal</summary>
         private async Task<TaskRunResult> RunInatDeletionCheckAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             InatApiClient api = new InatApiClient(ctx.Setting.InatApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
+            result.Api = api;
             int sampleSize = ReadConfigInt(ctx.Config, "SampleSize", 50);
             List<string> sampleIds = ObservationDao.GetRandomSampleIdsList(AtlasSource.INaturalist, ctx.Cursor.CityId, sampleSize);
             if (sampleIds.Count == 0)
@@ -480,24 +349,12 @@ namespace Rampage.NaturalistAtlas.Collection
             for (int start = 0; start < sampleIds.Count; start += INAT_ID_BATCH_SIZE)
             {
                 List<string> batch = sampleIds.Skip(start).Take(INAT_ID_BATCH_SIZE).ToList();
-                InatObservationsResponse? response = await api.FetchObservationsByIdsAsync(batch);
-                result.RequestCount = api.RequestCount;
-                int returnedCount = response?.Results?.Count ?? 0;
-                if (response?.TotalResults is long total && total > returnedCount)
-                {
-                    // 响应被截断（per_page 之外仍有结果）：缺席判定不可信，跳过本批下线——宁可少删不可误删
-                    // Truncated response (more hits beyond per_page): absence is unreliable, skip marking
-                    // this batch — better to under-delete than to falsely mark live rows
-                    LogInfo($"[iNat对账] 城市{ctx.Cursor.CityId} 批{start / INAT_ID_BATCH_SIZE + 1} 响应截断(命中{total}/返回{returnedCount})，跳过缺席判定");
-                    continue;
-                }
-                HashSet<string> present = new HashSet<string>(
-                    response?.Results?.FindAll(r => r.Id != null).ConvertAll(r => r.Id!.Value.ToString(CultureInfo.InvariantCulture)) ?? new List<string>(),
-                    StringComparer.Ordinal);
-                List<string> missing = batch.FindAll(id => !present.Contains(id));
+                List<string> missing = await SourceReview.ConfirmMissingAsync(batch,
+                    api.FetchObservationsByIdsAsync, ReconcilePrivacy);
                 if (missing.Count > 0)
                 {
                     deletedCount += ObservationDao.UpdateSourceDeleted(AtlasSource.INaturalist, missing);
+                    result.UpdateCount = deletedCount;
                 }
             }
             result.Message = $"抽样{sampleIds.Count} 确认源站删除{deletedCount}";
@@ -507,8 +364,9 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <summary>GBIF 删除对账：逐条 occurrence 查询，404 即下线 / GBIF deletion check: per-key lookups; 404 goes offline</summary>
         private async Task<TaskRunResult> RunGbifDeletionCheckAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             GbifApiClient api = new GbifApiClient(ctx.Setting.GbifApiBaseUrl, ctx.Setting.GbifRateLimitPerMinute);
+            result.Api = api;
             int sampleSize = ReadConfigInt(ctx.Config, "SampleSize", 50);
             List<string> sampleIds = ObservationDao.GetRandomSampleIdsList(AtlasSource.Gbif, ctx.Cursor.CityId, sampleSize);
             if (sampleIds.Count == 0)
@@ -525,33 +383,31 @@ namespace Rampage.NaturalistAtlas.Collection
                     continue;
                 }
                 GbifOccurrenceDto? occurrence = await api.FetchOccurrenceAsync(key);
-                result.RequestCount = api.RequestCount;
-                if (occurrence == null || occurrence.Key == null)
+                if (SourceReview.IsGbifDeleted(key, occurrence))
                 {
                     missing.Add(id);
                 }
             }
             int deletedCount = missing.Count > 0 ? ObservationDao.UpdateSourceDeleted(AtlasSource.Gbif, missing) : 0;
+            result.UpdateCount = deletedCount;
             result.Message = $"抽样{sampleIds.Count} 确认源站删除{deletedCount}";
             return result;
         }
 
         /// <summary>
         /// 集邮缺口：对配置城市中有 iNat place 的城市，按 13 个 iconic 祖先分类逐一调 v1 wanted 端点
-        /// （周边已记录、本市未记录），全量重写 city_wanted_taxon。断点 config.CityIndex 轮转城市；
-        /// 请求预算耗尽即止，下轮续跑。wanted 响应字段形态宽松解析，首跑以 dry-run 日志核对
+        /// （周边已记录、本市未记录），全量重写 city_wanted_taxon。断点 progress.CityIndex 轮转城市；
+        /// 请求预算耗尽暂存当前城市各类群的数据及页码。确认结果完整后再发布。
         /// Collection gaps: for configured cities with an iNat place, call the v1 wanted endpoint per iconic
-        /// ancestor (recorded nearby, absent locally) and fully rewrite city_wanted_taxon. config.CityIndex
-        /// rotates cities; the run stops at the request budget and resumes next time. Wanted responses are
-        /// parsed leniently — verify field shapes against the first-run logs
+        /// ancestor (recorded nearby, absent locally) and fully rewrite city_wanted_taxon. progress.CityIndex
+        /// rotates cities. The draft is resumed at the next run and published only once complete.
         /// </summary>
         private async Task<TaskRunResult> RunWantedSyncBodyAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             // v1 客户端（wanted 端点仅 v1 提供）
             InatApiClient api = new InatApiClient(ctx.Setting.InatV1ApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
-            int budget = WANTED_REQUEST_BUDGET;
-
+            result.Api = api;
             List<City> cities = ParseCollectionCities(ctx.Setting);
             List<City> wantedCities = cities.FindAll(c => c.InatPlaceId.HasValue && c.Status == CommonStatus.Enabled);
             if (wantedCities.Count == 0)
@@ -560,91 +416,37 @@ namespace Rampage.NaturalistAtlas.Collection
                 return result;
             }
 
-            int batchSize = ReadConfigInt(ctx.Config, "BatchSize", 500);
-            int cityIndex = ReadConfigInt(ctx.Config, "CityIndex", 0) % wantedCities.Count;
+            int capacity = Math.Clamp(ReadConfigInt(ctx.Config, "BatchSize", 500), 1, 500);
+            int? pausedCityId = (int?)ctx.Progress["WantedDraft"]?["CityId"];
+            int cityIndex = wantedCities.FindIndex(c => c.Id == pausedCityId);
+            if (cityIndex < 0)
+            {
+                cityIndex = Math.Max(0, ReadConfigInt(ctx.Progress, "CityIndex", 0)) % wantedCities.Count;
+            }
             int processed = 0;
-            int totalRows = 0;
-
-            while (processed < wantedCities.Count && budget >= InatMapper.ICONIC_SOURCE_TAXON_IDS.Length)
+            while (processed < wantedCities.Count && api.RequestCount < WANTED_REQUEST_BUDGET)
             {
                 City city = wantedCities[cityIndex];
-                List<CityWantedTaxon> rows = new List<CityWantedTaxon>();
-                bool cityComplete = true;
-                for (int a = 0; a < InatMapper.ICONIC_SOURCE_TAXON_IDS.Length; a++)
+                WantedCityScan scan = WantedCityScan.Open(ctx.Progress, city.Id, city.InatPlaceId!.Value, capacity);
+                while (api.RequestCount < WANTED_REQUEST_BUDGET && scan.Next() is WantedCityScan.Group group)
                 {
-                    int ancestorId = InatMapper.ICONIC_SOURCE_TAXON_IDS[a];
-                    // 翻页直到短页/命中总数/批上限；预算按请求计（每页 1 个）
-                    // Page until a short page / the hit total / the batch cap; the budget counts requests
-                    int page = 1;
-                    int fetchedForAncestor = 0;
-                    while (budget > 0)
-                    {
-                        InatWantedResponse? response = await api.FetchWantedTaxaAsync(
-                            ancestorId.ToString(CultureInfo.InvariantCulture), city.InatPlaceId!.Value, page);
-                        result.RequestCount = api.RequestCount;
-                        budget--;
-                        if (response?.Results == null)
-                        {
-                            break;
-                        }
-                        foreach (InatTaxonDto dto in response.Results)
-                        {
-                            CityWantedTaxon? row = MapWanted(dto, city.Id);
-                            if (row != null && !rows.Exists(r => r.SourceTaxonId == row.SourceTaxonId))
-                            {
-                                rows.Add(row);
-                            }
-                            if (rows.Count >= batchSize)
-                            {
-                                break;
-                            }
-                        }
-                        fetchedForAncestor += response.Results.Count;
-                        if (rows.Count >= batchSize)
-                        {
-                            break;
-                        }
-                        if (response.TotalResults is long total)
-                        {
-                            if (fetchedForAncestor >= total)
-                            {
-                                break;
-                            }
-                        }
-                        else if (response.Results.Count < WANTED_PAGE_SIZE)
-                        {
-                            // 无命中总数时按短页判停（源站把 per_page 压到更低则提前停，宁少勿重）
-                            // Without a hit total, stop on a short page (a lower server-side cap stops early)
-                            break;
-                        }
-                        page++;
-                    }
-                    if (budget <= 0 && a < InatMapper.ICONIC_SOURCE_TAXON_IDS.Length - 1)
-                    {
-                        // 预算耗尽且仍有祖先未取：本城不完整
-                        // Budget exhausted with ancestors remaining: the city list is incomplete
-                        cityComplete = false;
-                        break;
-                    }
+                    InatWantedResponse? response = await api.FetchWantedTaxaAsync(
+                        group.AncestorId.ToString(CultureInfo.InvariantCulture), scan.PlaceId, group.NextPage);
+                    scan.Append(group, response);
                 }
-                if (!cityComplete)
+                List<CityWantedTaxon>? rows = scan.FinishOrPause(ctx.Progress);
+                if (rows == null)
                 {
-                    // 整城不落库（ReplaceAll 是全量重写，半城数据会顶掉完整清单），下轮从该城续跑
-                    // Skip the rewrite entirely (ReplaceAll is a full rewrite; a half list would displace
-                    // the complete one) and resume from this city next run
-                    LogInfo($"[集邮缺口] 预算在城市 {city.Name} 中途耗尽，本城跳过待下轮");
+                    result.Message = $"预算用尽，城市 {city.Name} 已暂存进度，继续沿用旧快照。";
                     break;
                 }
-                CityWantedTaxonDao.SaveAll(city.Id, rows);
-                totalRows += rows.Count;
+                result.UpdateCount += CityWantedTaxonDao.SaveAll(city.Id, rows);
                 processed++;
-                LogInfo($"[集邮缺口] {city.Name} 写入{rows.Count} 条（预算余{Math.Max(0, budget)}）");
+                LogInfo($"[集邮缺口] {city.Name} 写入{rows.Count} 条 请求{api.RequestCount}");
                 cityIndex = (cityIndex + 1) % wantedCities.Count;
-                ctx.Config["CityIndex"] = cityIndex;
+                ctx.Progress["CityIndex"] = cityIndex;
             }
-
-            result.UpdateCount = totalRows;
-            result.Message = $"刷新{processed}/{wantedCities.Count}城 共{totalRows}条 请求{result.RequestCount}";
+            result.Message += $"刷新{processed}/{wantedCities.Count}城 共{result.UpdateCount}条 请求{result.RequestCount}";
             return result;
         }
 
@@ -662,7 +464,7 @@ namespace Rampage.NaturalistAtlas.Collection
         /// </summary>
         private async Task<TaskRunResult> RunHistogramBodyAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             if (ctx.City == null || !ctx.City.InatPlaceId.HasValue)
             {
                 result.Message = "城市无 iNat place，跳过 / no iNat place, skipped";
@@ -670,6 +472,7 @@ namespace Rampage.NaturalistAtlas.Collection
             }
 
             InatApiClient api = new InatApiClient(ctx.Setting.InatV1ApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
+            result.Api = api;
             int budget = ReadConfigInt(ctx.Config, "RequestBudget", 90);
             List<string> dueTaxaIds = EmergenceHistoryDao.GetDueTaxaIdsList(ctx.Cursor.CityId, budget);
             if (dueTaxaIds.Count == 0)
@@ -686,23 +489,19 @@ namespace Rampage.NaturalistAtlas.Collection
             int skipped = 0;
             foreach (string taxonId in dueTaxaIds)
             {
-                if (!taxonDict.TryGetValue(taxonId, out Taxon? taxon) || string.IsNullOrEmpty(taxon.SourceTaxonId))
+                if (!taxonDict.TryGetValue(taxonId, out Taxon? taxon) || taxon.Source != AtlasSource.INaturalist
+                    || !long.TryParse(taxon.SourceTaxonId, NumberStyles.None, CultureInfo.InvariantCulture, out long sourceId) || sourceId <= 0)
                 {
                     skipped++;
                     continue;
                 }
                 InatHistogramResponse? response = await api.FetchObservationHistogramAsync(taxon.SourceTaxonId, ctx.City.InatPlaceId.Value);
-                result.RequestCount = api.RequestCount;
-                if (response?.Results == null)
-                {
-                    skipped++;
-                    continue;
-                }
-                List<EmergenceHistory> rows = MapHistogram(response.Results, ctx.Cursor.CityId, taxonId);
+                var (rows, from, to) = MapHistogram(response?.Results, ctx.Cursor.CityId, taxonId);
+                EmergenceHistoryDao.SaveMonths(ctx.Cursor.CityId, taxonId, rows, taxon.SourceTaxonId, from, to);
                 if (rows.Count > 0)
                 {
-                    EmergenceHistoryDao.SaveMonths(ctx.Cursor.CityId, taxonId, rows);
                     updated++;
+                    result.UpdateCount = updated;
                 }
                 else
                 {
@@ -714,60 +513,71 @@ namespace Rampage.NaturalistAtlas.Collection
             return result;
         }
 
-        /// <summary>
-        /// v1 histogram results（实测形态 {"month": {"YYYY-MM-DD": count}}，逐年分桶）→ 12 个月聚合行。
-        /// 跨年同月求和得到全历史月谱；零行不落库（无记录的分类留给下次再试或明细兜底）
-        /// Fold the v1 histogram results (live shape {"month": {"YYYY-MM-DD": count}}, bucketed per
-        /// year) into 12 aggregated month rows: same-month buckets across years are summed into the
-        /// all-time month profile; all-zero sets produce no rows (left for a later retry or the
-        /// detail-caliber fallback)
-        /// </summary>
-        private static List<EmergenceHistory> MapHistogram(System.Text.Json.Nodes.JsonNode results, int cityId, string taxonId)
+        /// <summary>按有记录的年月确定覆盖期。结构异常不能当作空结果覆盖历史。</summary>
+        internal static (List<EmergenceHistory> Rows, string? From, string? To) MapHistogram(JsonNode? results, int cityId, string taxonId)
         {
-            long[] monthCounts = new long[13];
-            System.Text.Json.Nodes.JsonNode? buckets = results["month"];
-            if (buckets is System.Text.Json.Nodes.JsonObject obj)
+            IEnumerable<JsonObject> groups = results switch
             {
-                foreach (KeyValuePair<string, System.Text.Json.Nodes.JsonNode?> kv in obj)
+                JsonObject root when root["month"] is JsonObject months => new[] { months },
+                JsonArray array => array.Select(item => item as JsonObject ?? throw new InvalidDataException("物候直方图分组无效")),
+                _ => throw new InvalidDataException("物候直方图缺少月份分组")
+            };
+            long[] monthCounts = new long[13];
+            string? from = null;
+            string? to = null;
+            foreach (JsonObject group in groups)
+            {
+                foreach (var item in group)
                 {
-                    // 键形如 "2001-02-01"：取月份段
-                    string key = kv.Key ?? string.Empty;
-                    string[] parts = key.Split('-');
-                    if (parts.Length >= 2 && int.TryParse(parts[1], out int month) && month >= 1 && month <= 12)
+                    string monthKey = item.Key.Length == 7 ? item.Key + "-01" : item.Key;
+                    if (!DateOnly.TryParseExact(monthKey, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date)
+                        || item.Value is not JsonValue value || !value.TryGetValue<long>(out long count) || count < 0)
                     {
-                        monthCounts[month] += kv.Value?.GetValue<long>() ?? 0;
+                        throw new InvalidDataException("物候直方图的日期或数量无效");
                     }
+                    if (count == 0)
+                    {
+                        continue;
+                    }
+                    string month = monthKey[..7];
+                    if (from == null || string.CompareOrdinal(month, from) < 0)
+                    {
+                        from = month;
+                    }
+                    if (to == null || string.CompareOrdinal(month, to) > 0)
+                    {
+                        to = month;
+                    }
+                    monthCounts[date.Month] = checked(monthCounts[date.Month] + count);
                 }
             }
-            DateTime now = DateTime.UtcNow;
-            List<EmergenceHistory> rows = new List<EmergenceHistory>();
+            List<EmergenceHistory> rows = new();
             for (int month = 1; month <= 12; month++)
             {
                 if (monthCounts[month] > 0)
                 {
                     rows.Add(new EmergenceHistory
                     {
-                        Id = SnowflakeTool.NextId().ToString(CultureInfo.InvariantCulture),
+                        Id = SnowflakeTool.NextIdString(),
                         CityId = cityId,
                         TaxonId = taxonId,
                         Month = (short)month,
-                        RecordCount = (int)Math.Min(monthCounts[month], int.MaxValue),
-                        CreateTime = now,
-                        UpdateTime = now
+                        RecordCount = checked((int)monthCounts[month])
                     });
                 }
             }
-            return rows;
+            return (rows, from, to);
         }
 
         /// <summary>wanted 条目 → 快照行（阶元/类群经 InatMapper 映射；中图由方图 URL 尺寸位替换；中文名留空，未入库分类无本站译名）</summary>
-        private CityWantedTaxon? MapWanted(InatTaxonDto dto, int cityId)
+        internal static CityWantedTaxon? MapWanted(InatTaxonDto dto, int cityId)
         {
-            if (dto.Id == null || string.IsNullOrEmpty(dto.Name))
+            if (dto.Id is null or <= 0 || string.IsNullOrWhiteSpace(dto.Name))
             {
                 return null;
             }
             Taxon mapped = InatMapper.MapTaxon(dto, DateTime.UtcNow);
+            AtlasLicense license = InatMapper.MapLicense(dto.DefaultPhoto?.LicenseCode);
             string square = dto.DefaultPhoto?.Url ?? string.Empty;
             // v1 default_photo.url 为 square 尺寸，中图靠 URL 尺寸位替换（/square.→/medium.）
             string medium = square.Contains("/square.", StringComparison.Ordinal)
@@ -787,9 +597,10 @@ namespace Rampage.NaturalistAtlas.Collection
                 NearbyCount = (int)Math.Min(dto.ObservationsCount ?? 0, int.MaxValue),
                 PhotoSquareUrl = square,
                 PhotoMediumUrl = medium,
-                // wanted 端点照片无作者名，仅存协议代码供前端署名
-                // The wanted endpoint exposes no photo author; store the license code for attribution
-                PhotoLicense = (short)InatMapper.MapLicense(dto.DefaultPhoto?.LicenseCode)
+                PhotoLicense = (short)license,
+                PhotoLicenseKnown = dto.DefaultPhoto?.LicenseProvided == true
+                    && (dto.DefaultPhoto.LicenseCode == null || license != AtlasLicense.AllRightsReserved),
+                PhotoAttribution = dto.DefaultPhoto?.Attribution
             };
         }
 
@@ -823,8 +634,9 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <summary>iNat 分类刷新：最久未刷优先逐个刷新 / iNat taxon refresh: least-recently-refreshed first</summary>
         private async Task<TaskRunResult> RunInatTaxonRefreshAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             InatApiClient api = new InatApiClient(ctx.Setting.InatApiBaseUrl, ctx.Setting.InatRateLimitPerMinute);
+            result.Api = api;
             List<Taxon> batch = TaxonDao.GetRefreshBatchList(AtlasSource.INaturalist, TAXON_REFRESH_BATCH_SIZE);
             if (batch.Count == 0)
             {
@@ -837,7 +649,6 @@ namespace Rampage.NaturalistAtlas.Collection
             foreach (Taxon existing in batch)
             {
                 InatTaxaResponse? response = await api.FetchTaxaAsync(existing.SourceTaxonId);
-                result.RequestCount = api.RequestCount;
                 InatTaxonDto? dto = response?.Results != null && response.Results.Count > 0 ? response.Results[0] : null;
                 if (dto == null)
                 {
@@ -865,8 +676,9 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <summary>GBIF 分类刷新：species 档案 + IUCN 受威胁判定 / GBIF taxon refresh: species profiles with the IUCN threatened verdict</summary>
         private async Task<TaskRunResult> RunGbifTaxonRefreshAsync(TaskRunContext ctx)
         {
-            TaskRunResult result = new TaskRunResult();
+            TaskRunResult result = ctx.Result;
             GbifApiClient api = new GbifApiClient(ctx.Setting.GbifApiBaseUrl, ctx.Setting.GbifRateLimitPerMinute);
+            result.Api = api;
             List<Taxon> batch = TaxonDao.GetRefreshBatchList(AtlasSource.Gbif, TAXON_REFRESH_BATCH_SIZE);
             if (batch.Count == 0)
             {
@@ -883,7 +695,6 @@ namespace Rampage.NaturalistAtlas.Collection
                     continue;
                 }
                 GbifSpeciesDto? dto = await api.FetchSpeciesAsync(taxonKey);
-                result.RequestCount = api.RequestCount;
                 if (dto == null)
                 {
                     continue;
@@ -908,28 +719,57 @@ namespace Rampage.NaturalistAtlas.Collection
         #region 入库编排
 
         /// <summary>iNat 批映射+入库（分页粒度，控制内存）/ Map and ingest an iNat page (page-grained to bound memory)</summary>
+        private void ReconcilePrivacy(InatObservationDto row)
+        {
+            if (row.Id == null)
+            {
+                return;
+            }
+            string id = row.Id.Value.ToString(CultureInfo.InvariantCulture);
+            if (SourceReview.IsPrivate(row))
+            {
+                ObservationDao.WithdrawSourceObservations(AtlasSource.INaturalist, new List<string> { id }, "private");
+                return;
+            }
+            if (InatMapper.MergeGeoprivacy(row.Geoprivacy, row.TaxonGeoprivacy) == GeoPrivacy.Obscured)
+            {
+                var (lng, lat) = InatMapper.ResolveCoordinates(row);
+                if (lng is >= -180 and <= 180 && lat is >= -90 and <= 90)
+                {
+                    ObservationDao.UpdateObscuredLocation(id, Math.Round((decimal)lng.Value, 6), Math.Round((decimal)lat.Value, 6));
+                }
+                else
+                {
+                    ObservationDao.WithdrawSourceObservations(AtlasSource.INaturalist, new List<string> { id }, "obscured-no-position");
+                }
+            }
+        }
+
         private void IngestInatBatch(List<InatObservationDto> rows, int cityId, DateTime now, TaskRunResult result)
         {
+            result.ReturnedCount += rows.Count;
             List<IngestPair> pairs = new List<IngestPair>();
             foreach (InatObservationDto row in rows)
             {
                 Observation? observation = InatMapper.MapObservation(row, cityId, now);
                 if (observation == null || row.Taxon == null)
                 {
-                    result.FailCount++;
+                    ReconcilePrivacy(row);
+                    result.FilteredCount++;
                     continue;
                 }
                 pairs.Add(new IngestPair { Observation = observation, Taxon = InatMapper.MapTaxon(row.Taxon, now) });
             }
-            UpsertCountDto count = IngestPairs(pairs);
+            UpsertCountDto count = IngestPairs(pairs, result);
             result.InsertCount += count.Insert;
             result.UpdateCount += count.Update;
-            result.FailCount += pairs.Count - count.Insert - count.Update;
+            result.UnchangedCount += count.Unchanged;
         }
 
-        /// <summary>GBIF 批映射+入库（iNat 转发条目按口径静默跳过，不计失败；口径剔除按原因计数写进日志，解释 fail_count 的构成）/ Map and ingest a GBIF page (iNat republishes skip silently by design; baseline rejections are counted per reason into the log so fail_count is explainable)</summary>
+        /// <summary>GBIF 转发与不符合口径的数据归入过滤，写入失败和未变化单独计数。</summary>
         private void IngestGbifBatch(List<GbifOccurrenceDto> rows, int cityId, DateTime now, TaskRunResult result)
         {
+            result.ReturnedCount += rows.Count;
             List<IngestPair> pairs = new List<IngestPair>();
             Dictionary<string, int> rejectDict = new Dictionary<string, int>();
             int inatRepublishCount = 0;
@@ -937,26 +777,27 @@ namespace Rampage.NaturalistAtlas.Collection
             {
                 if (GbifMapper.IsInatRepublish(row.DatasetKey))
                 {
+                    result.FilteredCount++;
                     inatRepublishCount++;
                     continue;
                 }
                 if (!GbifMapper.TryMapObservation(row, cityId, now, out Observation? observation, out string? rejectReason))
                 {
-                    result.FailCount++;
+                    result.FilteredCount++;
                     rejectDict[rejectReason!] = rejectDict.TryGetValue(rejectReason!, out int rejected) ? rejected + 1 : 1;
                     continue;
                 }
                 pairs.Add(new IngestPair { Observation = observation!, Taxon = GbifMapper.MapTaxon(row, now) });
             }
-            UpsertCountDto count = IngestPairs(pairs);
+            UpsertCountDto count = IngestPairs(pairs, result);
             result.InsertCount += count.Insert;
             result.UpdateCount += count.Update;
-            result.FailCount += pairs.Count - count.Insert - count.Update;
+            result.UnchangedCount += count.Unchanged;
             // 口径剔除不是入库故障：把构成写进日志（含静默跳过的 iNat 转发数），避免只有"失败N"无从判断
             // Baseline rejections are not ingest faults: log what they consist of (plus the silently skipped iNat republishes)
-            if (rejectDict.Count > 0 || pairs.Count != count.Insert + count.Update)
+            if (rejectDict.Count > 0 || inatRepublishCount > 0 || count.Unchanged > 0)
             {
-                LogInfo($"[GBIF] 城市{cityId} 本页{rows.Count}条：入库{count.Insert + count.Update} 跳过iNat转发{inatRepublishCount} 口径剔除{rejectDict.Values.Sum()}（{string.Join("，", rejectDict.Select(kv => kv.Key + "×" + kv.Value))}） 入库失败{pairs.Count - count.Insert - count.Update}");
+                LogInfo($"[GBIF] 城市{cityId} 本页{rows.Count}条：入库{count.Insert + count.Update} 跳过iNat转发{inatRepublishCount} 口径剔除{rejectDict.Values.Sum()}（{string.Join("，", rejectDict.Select(kv => kv.Key + "×" + kv.Value))}） 无变化{count.Unchanged}");
             }
         }
 
@@ -966,7 +807,7 @@ namespace Rampage.NaturalistAtlas.Collection
         /// Batch idempotent ingest: taxon find-or-create (snowflake for the missing) → observation taxon_id/iconic
         /// backfill → two-table transactional upsert. Deduped by source id in-batch
         /// </summary>
-        private UpsertCountDto IngestPairs(List<IngestPair> pairs)
+        private UpsertCountDto IngestPairs(List<IngestPair> pairs, TaskRunResult result)
         {
             UpsertCountDto total = new UpsertCountDto();
             if (pairs.Count == 0)
@@ -995,6 +836,7 @@ namespace Rampage.NaturalistAtlas.Collection
                 }
             }
 
+            result.DuplicateCount += pairs.Count - observationDict.Count;
             List<Taxon> newTaxa = new List<Taxon>();
             if (taxonDict.Count > 0)
             {
@@ -1025,6 +867,7 @@ namespace Rampage.NaturalistAtlas.Collection
                 }
             }
 
+            result.FilteredCount += observationDict.Count - ready.Count;
             BeginTransaction(TaxonDao);
             try
             {
@@ -1037,11 +880,13 @@ namespace Rampage.NaturalistAtlas.Collection
                     UpsertCountDto count = ObservationDao.SaveBatch(ready);
                     total.Insert += count.Insert;
                     total.Update += count.Update;
+                    total.Unchanged += count.Unchanged;
                 }
                 CommitTransaction();
             }
             catch
             {
+                result.FailCount += ready.Count;
                 RollbackTransaction();
                 throw;
             }
@@ -1052,19 +897,33 @@ namespace Rampage.NaturalistAtlas.Collection
 
         #region runner 与工具
 
+        // 先提交业务行，再按启动时的配置版本和上一个断点推进。中间中断至多重放一页。
+        private void CommitPage(TaskRunContext ctx, long pageStart)
+        {
+            ctx.Result.PageCount++;
+            string progress = ctx.Progress.ToJsonString();
+            if (!SyncCursorDao.UpdateCheckpoint(ctx.Cursor, progress, UtcNow))
+            {
+                throw new InvalidOperationException("配置或断点已改变，停止旧任务");
+            }
+            ctx.Cursor.Progress = progress;
+            ctx.Result.PageElapsedMs += (long)Stopwatch.GetElapsedTime(pageStart).TotalMilliseconds;
+        }
+
         /// <summary>
         /// 任务执行骨架：水位行 get-or-create → sync_log 生命周期 → 熔断/失败路径收尾。
         /// 所有异常在内部消化（单源故障不影响另一源），作业层无须再捕获。
-        /// silentWhen 为真时跳过运行日志（完成态任务空转防灌表），僵尸日志收尾仍执行
+        /// silentWhen 为真时跳过运行日志（完成态任务空转防灌表）。超时清理由独立任务执行。
         /// Task skeleton: cursor get-or-create → sync_log lifecycle → circuit/failure finishing.
         /// Every exception is absorbed here (one failing source never blocks the other); jobs need no
         /// try/catch. A truthy silentWhen skips the run log (idle done-state tasks would otherwise
-        /// flood the table); zombie finalization still runs
+        /// flood the table). Stale logs are finalized by a separate periodic job.
         /// </summary>
-        private async Task RunTaskAsync(AtlasSource source, int cityId, string task, Func<TaskRunContext, Task<TaskRunResult>> body, Func<JsonObject, bool>? silentWhen = null)
+        private async Task RunTaskAsync(AtlasSource source, int cityId, string task, Func<TaskRunContext, Task<TaskRunResult>> body, Func<TaskRunContext, bool>? silentWhen = null)
         {
             DateTime now = UtcNow;
             SyncCursor? cursor = null;
+            TaskRunResult result = new TaskRunResult();
             SyncLog log = new SyncLog
             {
                 Id = SnowflakeTool.NextId().ToString(CultureInfo.InvariantCulture),
@@ -1106,22 +965,19 @@ namespace Rampage.NaturalistAtlas.Collection
 
                 TaskRunContext ctx = new TaskRunContext
                 {
+                    Result = result,
                     Setting = setting,
                     City = cityId > 0 ? CityDao.SelectById(cityId) : null,
                     Cursor = cursor,
-                    Config = ParseConfig(cursor.Config)
+                    Config = ParseConfig(cursor.Config),
+                    Progress = ParseConfig(cursor.Progress)
                 };
                 if (cityId > 0 && ctx.City == null)
                 {
                     throw new InvalidOperationException($"城市 {cityId} 不存在 / city {cityId} missing");
                 }
 
-                // 收尾上次进程中断遗留的"运行中"僵尸日志（仅同任务范围、开始于 1 小时前之前）；静默路径也执行
-                // Finalize zombie still-running rows left by an interrupted process (same task scope,
-                // started over an hour ago); runs on the silent path too
-                SyncLogDao.UpdateStaleRunningFailed(source, cityId, task, UtcNow.AddHours(-1));
-
-                if (silentWhen != null && silentWhen(ctx.Config))
+                if (silentWhen != null && silentWhen(ctx))
                 {
                     // 静默路径：任务处于完成态（如回补已到窗尾），不写运行日志、不执行体——否则
                     // 调度器每 10 分钟一轮的空转也会各插一条日志，把 sync_log 灌成噪音海
@@ -1131,48 +987,29 @@ namespace Rampage.NaturalistAtlas.Collection
                     return;
                 }
 
+                using var active = RUNS.Track(log.Id);
                 SyncLogDao.Insert(log);
 
                 LogInfo($"[开始] {source} {task} 城市{cityId}" + (ctx.Cursor.Watermark.HasValue ? $" 水位{ctx.Cursor.Watermark.Value:MM-dd HH:mm}" : string.Empty));
 
                 // 同源串行化：执行体含"先查后插"入库编排，防止增量/回补并发时撞唯一键
-                SemaphoreSlim sourceLock = SOURCE_LOCKS[source];
-                TaskRunResult result;
-                await sourceLock.WaitAsync();
-                try
+                long lockStart = Stopwatch.GetTimestamp();
+                using (await RUNS.EnterAsync(source, task))
                 {
+                    ctx.Result.LockWaitMs = (long)Stopwatch.GetElapsedTime(lockStart).TotalMilliseconds;
                     result = await body(ctx);
                 }
-                finally
-                {
-                    sourceLock.Release();
-                }
 
+                bool current = SyncCursorDao.UpdateRun(cursor, CursorRunStatus.Success, Truncate(result.Message, 500),
+                    UtcNow, ctx.Progress.ToJsonString(), result.NewWatermark);
+                if (!current)
+                {
+                    result.Message = $"配置版本 {cursor.ConfigVersion} 或断点已被替代，本轮未回写进度。{result.Message}";
+                }
                 double seconds = (UtcNow - now).TotalSeconds;
                 LogInfo($"[完成] {source} {task} 城市{cityId}：{result.Message}，耗时{seconds:F0}s");
 
-                UpdateFields<SyncLog> logFields = new UpdateFields<SyncLog>();
-                logFields.Set(m => m.Status, SyncLogStatus.Success);
-                logFields.Set(m => m.EndTime, UtcNow);
-                logFields.Set(m => m.RequestCount, result.RequestCount);
-                logFields.Set(m => m.InsertCount, result.InsertCount);
-                logFields.Set(m => m.UpdateCount, result.UpdateCount);
-                logFields.Set(m => m.FailCount, result.FailCount);
-                logFields.Set(m => m.Message, Truncate(result.Message, 1000));
-                logFields.Set(m => m.UpdateTime, UtcNow);
-                SyncLogDao.UpdateById(log.Id, logFields);
-
-                UpdateFields<SyncCursor> cursorFields = new UpdateFields<SyncCursor>();
-                if (result.NewWatermark.HasValue)
-                {
-                    cursorFields.Set(m => m.Watermark, result.NewWatermark.Value);
-                }
-                cursorFields.Set(m => m.LastRunStatus, CursorRunStatus.Success);
-                cursorFields.Set(m => m.LastRunTime, UtcNow);
-                cursorFields.Set(m => m.LastRunMessage, Truncate(result.Message, 500));
-                cursorFields.Set(m => m.Config, ctx.Config.ToJsonString());
-                cursorFields.Set(m => m.UpdateTime, UtcNow);
-                SyncCursorDao.UpdateById(cursor.Id, cursorFields);
+                FinishLog(log, result, current ? SyncLogStatus.Success : SyncLogStatus.Superseded, result.Message);
             }
             catch (SourceUnavailableException ex)
             {
@@ -1180,37 +1017,27 @@ namespace Rampage.NaturalistAtlas.Collection
                 // Circuit breaks log the full exception too (inner network/timeout details land in the log)
                 RampageLogger.Error(ex);
                 LogInfo($"[熔断跳过] {source} {task} 城市{cityId}：{ex.Message}");
-                FinishFailure(log, cursor, SyncLogStatus.CircuitSkipped, CursorRunStatus.CircuitSkipped, ex.Message);
+                FinishFailure(log, result, cursor, SyncLogStatus.CircuitSkipped, CursorRunStatus.CircuitSkipped, ex.Message);
             }
             catch (Exception ex)
             {
                 RampageLogger.Error(ex);
                 LogInfo($"[失败] {source} {task} 城市{cityId}：{ex.Message}");
-                FinishFailure(log, cursor, SyncLogStatus.Failed, CursorRunStatus.Failed, ex.Message);
+                FinishFailure(log, result, cursor, SyncLogStatus.Failed, CursorRunStatus.Failed, ex.Message);
             }
         }
 
         /// <summary>失败/熔断收尾：日志与水位行置对应状态（收尾自身异常不再上抛）/ Failure/skip finishing: mark the log and cursor (finishing errors are swallowed)</summary>
-        private void FinishFailure(SyncLog log, SyncCursor? cursor, SyncLogStatus logStatus, CursorRunStatus cursorStatus, string message)
+        private void FinishFailure(SyncLog log, TaskRunResult result, SyncCursor? cursor, SyncLogStatus logStatus, CursorRunStatus cursorStatus, string message)
         {
             try
             {
-                UpdateFields<SyncLog> logFields = new UpdateFields<SyncLog>();
-                logFields.Set(m => m.Status, logStatus);
-                logFields.Set(m => m.EndTime, UtcNow);
-                logFields.Set(m => m.Message, Truncate(message, 1000));
-                logFields.Set(m => m.UpdateTime, UtcNow);
-                SyncLogDao.UpdateById(log.Id, logFields);
-
-                if (cursor != null)
+                if (cursor != null && !SyncCursorDao.UpdateRun(cursor, cursorStatus, Truncate(message, 500), UtcNow))
                 {
-                    UpdateFields<SyncCursor> cursorFields = new UpdateFields<SyncCursor>();
-                    cursorFields.Set(m => m.LastRunStatus, cursorStatus);
-                    cursorFields.Set(m => m.LastRunTime, UtcNow);
-                    cursorFields.Set(m => m.LastRunMessage, Truncate(message, 500));
-                    cursorFields.Set(m => m.UpdateTime, UtcNow);
-                    SyncCursorDao.UpdateById(cursor.Id, cursorFields);
+                    logStatus = SyncLogStatus.Superseded;
+                    message = $"配置版本 {cursor.ConfigVersion} 或断点已被替代，本轮未回写状态。{message}";
                 }
+                FinishLog(log, result, logStatus, message);
             }
             catch (Exception ex)
             {
@@ -1219,6 +1046,29 @@ namespace Rampage.NaturalistAtlas.Collection
         }
 
         /// <summary>iNat 查询公共参数（地理按行政区划优先，回退 bbox；采集口径 research+needs_id+带图+有坐标）/ iNat shared query params (administrative place first, bbox fallback; research+needs_id+photo+geo scope)</summary>
+        private void FinishLog(SyncLog log, TaskRunResult result, SyncLogStatus status, string message)
+        {
+            UpdateFields<SyncLog> fields = new UpdateFields<SyncLog>();
+            fields.Set(m => m.Status, status);
+            fields.Set(m => m.EndTime, UtcNow);
+            fields.Set(m => m.RequestCount, result.RequestCount);
+            fields.Set(m => m.InsertCount, result.InsertCount);
+            fields.Set(m => m.UpdateCount, result.UpdateCount);
+            fields.Set(m => m.FailCount, result.FailCount);
+            fields.Set(m => m.ReturnedCount, result.ReturnedCount);
+            fields.Set(m => m.FilteredCount, result.FilteredCount);
+            fields.Set(m => m.DuplicateCount, result.DuplicateCount);
+            fields.Set(m => m.UnchangedCount, result.UnchangedCount);
+            fields.Set(m => m.RequestFailCount, result.RequestFailCount);
+            fields.Set(m => m.PageCount, result.PageCount);
+            fields.Set(m => m.PageElapsedMs, result.PageElapsedMs);
+            fields.Set(m => m.LockWaitMs, result.LockWaitMs);
+            fields.Set(m => m.RateWaitMs, result.RateWaitMs);
+            fields.Set(m => m.Message, Truncate(message, 1000));
+            fields.Set(m => m.UpdateTime, UtcNow);
+            SyncLogDao.UpdateById(log.Id, fields);
+        }
+
         private Dictionary<string, object?> BuildInatBaseQuery(City city, int batchSize)
         {
             Dictionary<string, object?> query = new Dictionary<string, object?>
@@ -1268,66 +1118,6 @@ namespace Rampage.NaturalistAtlas.Collection
                 $"POLYGON(({city.SwLng} {city.SwLat},{city.NeLng} {city.SwLat},{city.NeLng} {city.NeLat},{city.SwLng} {city.NeLat},{city.SwLng} {city.SwLat}))");
         }
 
-        /// <summary>回补窗口是否已完成（BfDone 置位，或进度越过错过的窗尾）/ Whether the backfill window is finished (BfDone set, or progress past the window end)</summary>
-        private bool IsBackfillDone(JsonObject config)
-        {
-            if (ReadConfigBool(config, "BfDone", false))
-            {
-                return true;
-            }
-            DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
-            DateOnly to = ReadConfigDate(config, "ToDate", today);
-            DateOnly from = ReadConfigDate(config, "FromDate", to.AddMonths(-24));
-            return ReadConfigDate(config, "BfNextDate", from) > to;
-        }
-
-        /// <summary>解析回补窗口（含断点）：公共键 FromDate/ToDate 管理页可改，私有键 BfNextDate/BfDone/BfLastId/BfLastOffset/SliceDays 为采集端进度 / Resolve the backfill window with resume points</summary>
-        private BackfillWindow ResolveBackfillWindow(TaskRunContext ctx)
-        {
-            DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
-            DateOnly to = ReadConfigDate(ctx.Config, "ToDate", today);
-            DateOnly from = ReadConfigDate(ctx.Config, "FromDate", to.AddMonths(-24));
-            int sliceDays = Math.Max(ReadConfigInt(ctx.Config, "SliceDays", 30), 1);
-            DateOnly next = ReadConfigDate(ctx.Config, "BfNextDate", from);
-            return new BackfillWindow
-            {
-                From = from,
-                To = to,
-                SliceStart = next,
-                SliceEnd = next.AddDays(sliceDays),
-                SliceDays = sliceDays,
-                Done = IsBackfillDone(ctx.Config),
-                ResumeId = ReadConfigLong(ctx.Config, "BfLastId", 0),
-                ResumeOffset = ReadConfigInt(ctx.Config, "BfLastOffset", 0)
-            };
-        }
-
-        /// <summary>推进回补进度：切片完成推进 BfNextDate 并清断点；未完成持久化断点；到窗尾置 BfDone / Advance backfill progress</summary>
-        private void AdvanceBackfillProgress(TaskRunContext ctx, BackfillWindow window, bool windowExhausted, long lastId, int lastOffset)
-        {
-            if (windowExhausted)
-            {
-                RemoveConfigKey(ctx.Config, "BfLastId");
-                RemoveConfigKey(ctx.Config, "BfLastOffset");
-                ctx.Config["BfNextDate"] = window.SliceEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                if (window.SliceEnd > window.To)
-                {
-                    ctx.Config["BfDone"] = true;
-                }
-            }
-            else
-            {
-                if (lastId > 0)
-                {
-                    ctx.Config["BfLastId"] = lastId;
-                }
-                if (lastOffset > 0)
-                {
-                    ctx.Config["BfLastOffset"] = lastOffset;
-                }
-            }
-        }
-
         /// <summary>解析 config JSONB 为可写节点；空/非法给空对象 / Parse the config JSONB into a mutable node; empty or invalid yields an empty object</summary>
         private JsonObject ParseConfig(string? config)
         {
@@ -1351,44 +1141,6 @@ namespace Rampage.NaturalistAtlas.Collection
         private int ReadConfigInt(JsonObject node, string key, int fallback)
         {
             return node.TryGetPropertyValue(key, out JsonNode? value) && (int?)value is int parsed ? parsed : fallback;
-        }
-
-        private long ReadConfigLong(JsonObject node, string key, long fallback)
-        {
-            return node.TryGetPropertyValue(key, out JsonNode? value) && (long?)value is long parsed ? parsed : fallback;
-        }
-
-        private bool ReadConfigBool(JsonObject node, string key, bool fallback)
-        {
-            return node.TryGetPropertyValue(key, out JsonNode? value) && (bool?)value is bool parsed ? parsed : fallback;
-        }
-
-        private DateTime? ReadConfigDateTime(JsonObject node, string key)
-        {
-            if (node.TryGetPropertyValue(key, out JsonNode? value) && value != null
-                && DateTime.TryParse(value.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime parsed))
-            {
-                return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
-            }
-            return null;
-        }
-
-        private DateOnly ReadConfigDate(JsonObject node, string key, DateOnly fallback)
-        {
-            if (node.TryGetPropertyValue(key, out JsonNode? value) && value != null
-                && DateOnly.TryParse(value.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed))
-            {
-                return parsed;
-            }
-            return fallback;
-        }
-
-        private void RemoveConfigKey(JsonObject node, string key)
-        {
-            if (node.ContainsKey(key))
-            {
-                node.Remove(key);
-            }
         }
 
         private string Truncate(string text, int maxLength)

@@ -50,9 +50,10 @@ install_app() {
     systemctl stop "naturalist-$app" 2>/dev/null || true
     if [ -d "$dst" ]; then
         bak="$ROOT/backup/$TAG/$app"
-        mkdir -p "$bak"
-        rm -f "$dst/__Logs"
-        mv "$dst" "$bak"
+        mkdir -p "$ROOT/backup/$TAG"
+        # Move the previous directory exactly once, retaining its logs symlink for rollback.
+        [ ! -e "$bak" ] || { log "$app: 备份位置已存在，拒绝覆盖"; exit 1; }
+        mv -T "$dst" "$bak"
     fi
     mv "$src" "$dst"
 
@@ -133,6 +134,10 @@ start_apps() {
         systemctl cat "$svc" >/dev/null 2>&1 || { log "$svc: 单元不存在，跳过"; continue; }
         [ -d "$ROOT/$app" ] || { log "$svc: 目录不存在，跳过"; continue; }
         systemctl enable "$svc" >/dev/null 2>&1 || true
+        if [ "$app" = collector ] && restart_needed collector; then
+            wait_http naturalist-webapi "http://127.0.0.1:5214/healthz"
+            wait_http naturalist-admin "http://127.0.0.1:5213/health"
+        fi
         if restart_needed "$app" || ! systemctl is-active --quiet "$svc"; then
             systemctl restart "$svc"
         fi
@@ -193,6 +198,8 @@ prune_backups() {
     done < <(ls -1t "$ROOT"/incoming/*.tar.gz 2>/dev/null | tail -n +4)
 }
 
+[[ "$TAG" =~ ^[a-zA-Z0-9_-]+$ ]] || { log "发布标记无效"; exit 1; }
+[ ! -e "$ROOT/backup/$TAG" ] || { log "发布标记已使用，请选择新标记"; exit 1; }
 log "发布 $TAG → $ROOT（组件：${*:-全部}）"
 if selected webapi "$@"; then install_app webapi; fi
 if selected admin "$@"; then install_app admin; fi
@@ -203,7 +210,9 @@ start_apps
 
 # nginx：web 变更则 reload 刷新；站点配置有变化交给 provision.sh（内容相同则内部跳过，nginx -t 失败自动回滚）
 if [ "$WEB_CHANGED" = 1 ]; then systemctl reload nginx; log "nginx: reload（静态文件已更新）"; fi
-bash "$SERVER_DIR/provision.sh" "$STG" nginx
+if [ "${NATURALIST_KEEP_NGINX:-0}" != 1 ]; then
+    bash "$SERVER_DIR/provision.sh" "$STG" nginx
+fi
 
-prune_backups
+if [ "${NATURALIST_KEEP_BACKUPS:-0}" != 1 ]; then prune_backups; fi
 log "完成 $TAG"

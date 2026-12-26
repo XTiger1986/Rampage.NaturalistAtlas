@@ -1,6 +1,6 @@
 @model ListViewData<ObservationRowDto, ObservationAdminFilter>
 @{
-    // 观察数据列表：多条件筛选 + 行内隐藏/恢复；右上角提供按作者批量隐藏
+    // 观察数据列表：从具体记录定位来源账号，预览后可批量处置。
     SuperViewInfo viewInfo = ViewBag.ViewInfo;
     TimeZoneInfo ctz = viewInfo.ClientTimeZone!;
     LocalizationModule gl = viewInfo.GlobalLanguage;
@@ -8,6 +8,10 @@
     List<ObservationRowDto> dataList = Model!.DataList;
     DataPager DataPager = Model!.DataPager!;
     ObservationAdminFilter dataFilter = Model!.DataFilter;
+    List<AuthorHideBatchDto> authorHides = ViewBag.AuthorHides;
+    bool canModerate = ViewBag.CanModerate;
+    bool canHideAuthor = ViewBag.CanHideAuthor;
+    bool canHideSelected = ViewBag.CanHideSelected;
     List<Rampage.NaturalistAtlas.ManagementSite.Models.CityOption> cityList = ViewBag.CityList ?? new List<Rampage.NaturalistAtlas.ManagementSite.Models.CityOption>();
 }
 
@@ -17,15 +21,45 @@
 
 <div class="sp-page-head">
     <partial name="~/Views/Shared/_BreadCrumb.cshtml" />
-    <div class="sp-page-actions">
-        <form id="HideByAuthorForm" class="d-flex gap-2" onsubmit="return false;">
-            <input type="text" id="txtHideAuthor" class="form-control" style="width:180px" placeholder="观察者昵称" />
-            <button type="button" id="btnHideByAuthor" class="btn btn-danger" title="将该观察者名下全部正常观察置为隐藏">
-                <i class="fa-solid fa-user-slash me-1"></i>按作者隐藏
-            </button>
-        </form>
-    </div>
 </div>
+
+@if (authorHides.Count > 0)
+{
+    <details class="sp-panel mb-3">
+        <summary class="sp-panel__hd">我的批量隐藏记录（@authorHides.Count） · 查看或撤销</summary>
+        <div class="sp-panel__bd">
+            <p class="small text-muted">仅恢复仍由该批次隐藏的观察。其他处置和源站下线的记录保持原状。</p>
+            <div class="sp-table-wrap">
+                <table class="table sp-table">
+                    <thead><tr><th>操作时间</th><th>来源与方式</th><th>原隐藏范围</th><th>批次</th><th>操作</th></tr></thead>
+                    <tbody>
+                    @foreach (var batch in authorHides)
+                    {
+                        <tr>
+                            <td>@DateTimeTool.UtcToLocal(batch.AppliedTime!.Value, ctz).ToCommonString()</td>
+                            <td>@EnumReader.GetText(batch.Source) · @(batch.SourceUserId == null
+                                ? "手动勾选" : $"{batch.UserLogin}（ID {batch.SourceUserId}）")</td>
+                            <td>
+                                @if (batch.SourceUserId != null)
+                                {
+                                    <span>@(batch.ScopeCityId.HasValue ? $"城市 ID {batch.ScopeCityId}" : "全站") · </span>
+                                }
+                                @batch.CityCount 个城市 · @batch.ObservationCount 条
+                            </td>
+                            <td class="sp-mono">@batch.BatchId</td>
+                            <td>
+                                <button type="button" class="btn btn-sm btn-outline-warning"
+                                        data-action="author-undo" data-batch="@batch.BatchId"
+                                        data-count="@batch.ObservationCount" data-account="@batch.SourceUserId">撤销此批次</button>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </details>
+}
 
 <div class="sp-panel">
     <div class="sp-panel__hd">
@@ -75,10 +109,23 @@
             </div>
         </form>
 
+        @if (canHideSelected)
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-warning" data-action="selected-preview" disabled>预览隐藏勾选项</button>
+                <button type="button" class="btn btn-sm btn-link" data-action="selected-clear" disabled>清空勾选</button>
+                <span class="small text-muted" id="selectedHint" aria-live="polite">可勾选本页同一来源的正常观察，翻页后重新选择。</span>
+            </div>
+        }
+
         <div class="sp-table-wrap">
             <table class="table table-hover sp-table">
                 <thead>
                     <tr>
+                        @if (canHideSelected)
+                        {
+                            <th>勾选</th>
+                        }
                         <th>照片</th>
                         <th>源站ID</th>
                         <th>分类</th>
@@ -98,6 +145,17 @@
                     foreach (var item in dataList)
                     {
                         <tr id="trDataItem_@(item.Id)">
+                            @if (canHideSelected)
+                            {
+                                <td>
+                                    @if (item.Status == ObservationStatus.Normal)
+                                    {
+                                        <input type="checkbox" class="form-check-input" value="@item.Id" data-observation-pick
+                                               data-source="@EnumReader.GetText(item.Source)" autocomplete="off"
+                                               aria-label="勾选 @EnumReader.GetText(item.Source) 观察 @item.SourceObservationId" />
+                                    }
+                                </td>
+                            }
                             <td>
                                 @if (!string.IsNullOrEmpty(item.PhotoSquareUrl))
                                 {
@@ -108,7 +166,7 @@
                                     <span class="obs-thumb obs-thumb--empty"><i class="fa-regular fa-image"></i></span>
                                 }
                             </td>
-                            <td class="sp-mono">@item.SourceObservationId</td>
+                            <td><div>@EnumReader.GetText(item.Source)</div><div class="sp-mono">@item.SourceObservationId</div></td>
                             <td>
                                 <div>@(string.IsNullOrWhiteSpace(item.TaxonScientificName) ? "-" : item.TaxonScientificName)</div>
                                 @if (!string.IsNullOrWhiteSpace(item.TaxonCommonNameCn))
@@ -120,7 +178,29 @@
                             <td>@EnumReader.GetText(item.QualityGrade)</td>
                             <td>@(item.CityName ?? item.CityId.ToString())</td>
                             <td>@item.ObservedOn.ToString("yyyy-MM-dd")</td>
-                            <td>@(string.IsNullOrWhiteSpace(item.UserLogin) ? "-" : item.UserLogin)</td>
+                            <td>
+                                <div>@(string.IsNullOrWhiteSpace(item.UserLogin) ? "-" : item.UserLogin)</div>
+                                @if (!string.IsNullOrWhiteSpace(item.SourceUserId))
+                                {
+                                    <div class="small sp-mono">ID @item.SourceUserId</div>
+                                    @if (canHideAuthor && item.Status == ObservationStatus.Normal)
+                                    {
+                                        <div class="small text-nowrap">预览按作者隐藏</div>
+                                        <div class="text-nowrap">
+                                            <button type="button" class="btn btn-sm btn-link p-0"
+                                                    data-action="author-preview" data-id="@item.Id" data-scope="city"
+                                                    data-city="@item.CityName" data-source="@EnumReader.GetText(item.Source)">仅此城市</button>
+                                            <button type="button" class="btn btn-sm btn-link p-0 ms-1"
+                                                    data-action="author-preview" data-id="@item.Id" data-scope="all"
+                                                    data-source="@EnumReader.GetText(item.Source)">全站</button>
+                                        </div>
+                                    }
+                                }
+                                else if (canHideSelected && item.Status == ObservationStatus.Normal)
+                                {
+                                    <small class="text-muted">无来源账号 ID，可勾选具体观察</small>
+                                }
+                            </td>
                             <td>
                                 <span class="badge @(item.Status == ObservationStatus.Normal ? "bg-success" : (item.Status == ObservationStatus.Hidden ? "bg-warning" : "bg-secondary"))">@EnumReader.GetText(item.Status)</span>
                             </td>
@@ -129,13 +209,13 @@
                                 <a href="~/Observation/Observation_Detail?ObservationId=@(item.Id)" class="btn btn-sm btn-info">
                                     <i class="fa-solid fa-magnifying-glass me-1"></i>详情
                                 </a>
-                                @if (item.Status == ObservationStatus.Normal)
+                                @if (canModerate && item.Status == ObservationStatus.Normal)
                                 {
                                     <button type="button" data-id="@item.Id" data-status="1" data-action="obs-status" class="btn btn-sm btn-warning">
                                         <i class="fa-solid fa-eye-slash me-1"></i>隐藏
                                     </button>
                                 }
-                                else if (item.Status == ObservationStatus.Hidden)
+                                else if (canModerate && item.Status == ObservationStatus.Hidden)
                                 {
                                     <button type="button" data-id="@item.Id" data-status="0" data-action="obs-status" class="btn btn-sm btn-success">
                                         <i class="fa-solid fa-eye me-1"></i>恢复
@@ -147,7 +227,7 @@
                 }
                 else
                 {
-                    <tr><td colspan="11" class="sp-empty">@gl.Get("NoData")</td></tr>
+                    <tr><td colspan="@(canHideSelected ? 12 : 11)" class="sp-empty">@gl.Get("NoData")</td></tr>
                 }
                 </tbody>
             </table>
@@ -160,5 +240,5 @@
 </div>
 
 @section Foot {
-    <script src="~/assets/js/admin-observation.js?v=@AppInfo.ResVer"></script>
+    <script src="~/assets/js/admin-observation.js" asp-append-version="true"></script>
 }

@@ -1,23 +1,28 @@
 using Rampage.NaturalistAtlas.Model.Enums;
-using System;
 
 namespace Rampage.NaturalistAtlas.Collector.Jobs
 {
-    /// <summary>
-    /// 增量同步作业（每小时）：双源 × 采集城市；服务层单源熔断不影响另一源
-    /// Incremental sync job (hourly): both sources × collection cities; a circuit-broken
-    /// source never affects the other
-    /// </summary>
-    public class IncrementJob : CollectorJobBase
+    /// <summary>增量同步。每个来源由独立调度实例在自己的服务作用域中执行。</summary>
+    public abstract class IncrementJob : CollectorJobBase
     {
-        /// <inheritdoc/>
+        protected abstract AtlasSource Source { get; }
+
         protected override void ExecuteJob()
         {
             foreach (int cityId in GetCollectionCityIds())
             {
-                CollectionService.RunIncrementAsync(AtlasSource.INaturalist, cityId).GetAwaiter().GetResult();
-                CollectionService.RunIncrementAsync(AtlasSource.Gbif, cityId).GetAwaiter().GetResult();
+                CollectionService.RunIncrementAsync(Source, cityId).GetAwaiter().GetResult();
             }
         }
+    }
+
+    public sealed class InatIncrementJob : IncrementJob
+    {
+        protected override AtlasSource Source => AtlasSource.INaturalist;
+    }
+
+    public sealed class GbifIncrementJob : IncrementJob
+    {
+        protected override AtlasSource Source => AtlasSource.Gbif;
     }
 }

@@ -1,0 +1,28 @@
+-- Run with psql -X -f from the staged server/ folder, as the business table owner.
+-- \ir resolves paths relative to this file. All six changes and the version commit together.
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+SET LOCAL statement_timeout = '180s';
+LOCK TABLE public.rampage_deploy_version IN EXCLUSIVE MODE;
+SET LOCAL search_path = public;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM rampage_deploy_version) <> 1
+       OR (SELECT dbversion FROM rampage_deploy_version) IS DISTINCT FROM 202609261100001
+       OR to_regclass('public.observation') IS NULL
+       OR to_regclass('public.sync_cursor') IS NULL THEN
+        RAISE EXCEPTION 'Expected the Naturalist Atlas business database at 202609261100001';
+    END IF;
+END $$;
+
+\ir ../sql/naturalist/202612270001001.UPGRADE-public_visibility.sql
+\ir ../sql/naturalist/202612270002001.TABLE-observation_hide_batch.sql
+\ir ../sql/naturalist/202612270003001.UPGRADE-sync_cursor_progress.sql
+\ir ../sql/naturalist/202612270004001.UPGRADE-history_wanted.sql
+\ir ../sql/naturalist/202612270005001.UPGRADE-sync_metrics.sql
+\ir ../sql/naturalist/202612270006001.UPGRADE-stale_log_index.sql
+
+UPDATE rampage_deploy_version SET dbversion = 202612270006001;
+COMMIT;
+SELECT current_database(), dbversion FROM public.rampage_deploy_version;

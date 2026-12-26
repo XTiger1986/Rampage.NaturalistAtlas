@@ -17,6 +17,7 @@ import { useUiStore } from '@/stores/ui'
 import type { SheetSnap } from '@/stores/ui'
 import GeoSearchBox from '@/components/map/GeoSearchBox.vue'
 import { useScrollMemory } from '@/composables/useScrollMemory'
+import { useNavigation } from '@/composables/useNavigation'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -196,13 +197,7 @@ watch(
   }
 )
 
-const navItems = ['explore', 'overview', 'species', 'phenology'] as const
-const navPath: Record<(typeof navItems)[number], string> = {
-  explore: '/',
-  overview: '/overview',
-  species: '/species',
-  phenology: '/phenology'
-}
+const navItems = useNavigation()
 </script>
 
 <template>
@@ -226,18 +221,18 @@ const navPath: Record<(typeof navItems)[number], string> = {
       <span class="h-1 w-10 rounded-full bg-line-strong" />
     </div>
     <!-- 标签栏 + 搜索（标签触控目标 ≥44px） / Tab bar + search (tab touch targets ≥44px) -->
-    <div class="flex shrink-0 items-center gap-1 px-3 pb-2">
+    <nav class="flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto px-2 pb-2">
       <RouterLink
-        v-for="k in navItems"
-        :key="k"
-        :to="{ path: navPath[k], query: route.query }"
-        class="inline-flex min-h-11 items-center rounded-chip px-2.5 text-sm"
-        :class="route.meta.nav === k ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2'"
+        v-for="item in navItems"
+        :key="item.key"
+        :to="item.to"
+        class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-chip px-1 text-xs whitespace-nowrap sm:px-2.5 sm:text-sm"
+        :class="route.meta.nav === item.key ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2'"
         @click="ui.sheetSnap = ui.sheetSnap === 'peek' ? 'half' : ui.sheetSnap"
       >
-        {{ t(`nav.${k}`) }}
+        {{ t(`nav.${item.key}`) }}
       </RouterLink>
-    </div>
+    </nav>
     <div class="shrink-0 px-3 pb-2">
       <GeoSearchBox />
     </div>

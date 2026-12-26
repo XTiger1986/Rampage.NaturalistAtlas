@@ -17,6 +17,8 @@ import QueryState from '@/components/common/QueryState.vue'
 import PhenologyMatrix from '@/components/phenology/PhenologyMatrix.vue'
 import EmergenceChart from '@/components/species/EmergenceChart.vue'
 import { exportMatrixPng } from '@/components/phenology/matrixPng'
+import { sortedMatrixRows, type MatrixSort } from '@/components/phenology/matrixRows'
+import { getTaxon } from '@/theme/taxonPalette'
 import { useEmergence, usePhenologyMatrix } from '@/composables/queries'
 import { useFilterStore } from '@/stores/filter'
 import { useCityStore } from '@/stores/city'
@@ -43,7 +45,16 @@ const matrixQuery = computed(() => ({
   d2: undefined,
   top: topN.value
 }))
-const { data: matrix, isLoading, error, refetch } = usePhenologyMatrix(matrixQuery)
+const { data: matrix, isLoading, isFetching, error, refetch } = usePhenologyMatrix(matrixQuery)
+const sort = ref<MatrixSort>('total')
+const rows = computed(() => sortedMatrixRows(matrix.value?.rows ?? [], sort.value))
+const exportReady = computed(() => !city.offline && !isFetching.value && !error.value && rows.value.length > 0)
+const scope = computed(() => {
+  const q = matrixQuery.value
+  const grades = (q.quality ?? [1, 2]).map((g) => t(g === 1 ? 'filter.research' : 'filter.needsId')).join('+')
+  const groups = (q.iconic ?? []).map((code) => t(`taxon.${getTaxon(code).key}`)).join(', ')
+  return [grades, groups, q.photoOnly ? t('explore.photoOnly') : ''].filter(Boolean).join(' · ')
+})
 
 /** 选中物种（URL 同步） / Selected species (synced with the URL) */
 const selectedId = computed(() => (typeof route.query.taxon === 'string' ? route.query.taxon : null))
@@ -59,15 +70,11 @@ const themeStore = useThemeStore()
 
 /** 导出矩阵 PNG（原生 canvas 重绘，颜色与当前主题一致） / Export the matrix as PNG (redrawn on a native canvas, colors matching the current theme) */
 function exportPng(): void {
-  if (!matrix.value || matrix.value.rows.length === 0) {
-    return
-  }
+  if (!exportReady.value) return
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-  exportMatrixPng(matrix.value.rows, {
+  exportMatrixPng(rows.value, {
     title: `${cityName(city.current)} · ${t('phenology.matrix')} Top ${topN.value}`,
-    caliberText: t('phenology.exportCaliber', {
-      quality: researchOnly.value ? t('filter.research') : `${t('filter.research')}+${t('filter.needsId')}`
-    }),
+    caliberText: t('phenology.exportCaliber', { quality: scope.value }),
     theme: themeStore.theme,
     filename: `${city.currentSlug}-phenology-top${topN.value}-${date}.png`
   })
@@ -107,11 +114,14 @@ function exportPng(): void {
         <h2 class="font-display text-sm font-semibold text-ink">{{ t('phenology.matrix') }}</h2>
         <div class="flex items-center gap-1">
           <NSelect v-model:value="topN" :options="topOptions" size="tiny" class="w-24" />
-          <NButton size="tiny" @click="exportPng">PNG</NButton>
+          <NButton size="tiny" :disabled="!exportReady" @click="exportPng">PNG</NButton>
         </div>
       </div>
-      <QueryState :loading="isLoading" :error="error" :empty="(matrix?.rows.length ?? 0) === 0" :rows="8" @retry="refetch()">
-        <PhenologyMatrix :rows="matrix!.rows" :selected-id="selectedId" @select="select" />
+      <p class="px-5 pb-2 text-[11px] text-ink-3" role="status">
+        {{ isFetching ? t('phenology.preparing') : scope }}
+      </p>
+      <QueryState :loading="isLoading" :error="error" :empty="rows.length === 0" :rows="8" @retry="refetch()">
+        <PhenologyMatrix v-model:sort="sort" :rows="rows" :selected-id="selectedId" @select="select" />
       </QueryState>
     </section>
   </div>

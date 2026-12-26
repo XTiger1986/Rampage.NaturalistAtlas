@@ -41,6 +41,12 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// <summary>config 原文（JSON 预览用）/ Raw config JSON (for preview)</summary>
         public string? ConfigJson { get; set; }
 
+        public int ConfigVersion { get; set; }
+
+        public string ProgressJson { get; set; } = "{}";
+
+        public int? RequestBudget { get; set; }
+
         /// <summary>批量大小（拉取分页每页条数）/ Batch size (fetch page size)</summary>
         public int? BatchSize { get; set; }
 
@@ -60,6 +66,10 @@ namespace Rampage.NaturalistAtlas.Model.Dto
     /// </summary>
     public class SyncTaskConfigInput
     {
+        /// <summary>编辑页面打开时的配置版本 / Settings version at form load</summary>
+        [Required]
+        public int ConfigVersion { get; set; }
+
         /// <summary>
         /// 任务Id（sync_cursor.id）/ Task id (sync_cursor.id)
         /// </summary>
@@ -69,8 +79,12 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// <summary>
         /// 批量大小（空则保留原值）/ Batch size (null keeps the original)
         /// </summary>
-        [IntegerRange(MinValue = 1, MaxValue = 200)]
+        [IntegerRange(MinValue = 1, MaxValue = 500)]
         public int? BatchSize { get; set; }
+
+        /// <summary>物候直方图每城每轮请求预算</summary>
+        [IntegerRange(MinValue = 1, MaxValue = 1000)]
+        public int? RequestBudget { get; set; }
 
         /// <summary>
         /// 回补窗口起始日（空则保留原值）/ Backfill window start (null keeps the original)
@@ -90,8 +104,8 @@ namespace Rampage.NaturalistAtlas.Model.Dto
     }
 
     /// <summary>
-    /// 批量幂等入库计数（ON CONFLICT ... RETURNING xmax=0 判定的新增/更新行数）
-    /// Batch idempotent-upsert counts (inserted/updated rows decided by ON CONFLICT ... RETURNING xmax = 0)
+    /// 批量幂等入库计数，新增、更新、保持原样三项相加等于输入行数。
+    /// Inserted, updated and unchanged counts sum to the number of input rows.
     /// </summary>
     public class UpsertCountDto
     {
@@ -100,5 +114,8 @@ namespace Rampage.NaturalistAtlas.Model.Dto
 
         /// <summary>更新行数 / Updated rows</summary>
         public int Update { get; set; }
+
+        /// <summary>未写入的冲突行数，含源站已下线的只读记录 / Conflicts left unchanged, including read-only withdrawn rows</summary>
+        public int Unchanged { get; set; }
     }
 }

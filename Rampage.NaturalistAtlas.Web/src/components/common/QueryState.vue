@@ -32,6 +32,7 @@ const city = useCityStore()
   <div v-if="city.loaded && city.offline" class="px-5 py-8 text-center text-sm text-ink-3">
     <p class="text-ink-2">{{ t('common.networkError') }}</p>
     <p class="mt-1 text-xs">{{ t('common.backendHint') }}</p>
+    <NButton class="mt-3" size="small" :loading="city.loading" @click="city.load()">{{ t('common.reconnect') }}</NButton>
   </div>
   <div v-else-if="loading" class="space-y-3 px-5 py-4">
     <NSkeleton v-for="i in rows" :key="i" text :repeat="1" height="48px" :sharp="false" />

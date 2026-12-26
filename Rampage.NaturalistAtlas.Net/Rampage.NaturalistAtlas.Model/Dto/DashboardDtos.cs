@@ -82,6 +82,12 @@ namespace Rampage.NaturalistAtlas.Model.Dto
     /// </summary>
     public class SyncTaskHealthDto
     {
+        public int SourceId { get; set; }
+        public string SourceName { get; set; } = string.Empty;
+        public int CityId { get; set; }
+        public string CityName { get; set; } = string.Empty;
+        public bool RequiresAttention { get; set; }
+
         /// <summary>任务类型代码（varchar 常量）/ Task type code (varchar constant)</summary>
         public string TaskCode { get; set; } = default!;
 

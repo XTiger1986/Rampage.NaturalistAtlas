@@ -19,6 +19,7 @@ import type {
   ObservationQuery,
   PageData,
   PhenologyMatrix,
+  PublicState,
   ReportInput,
   SpeciesDetail,
   SpeciesRankItem,
@@ -29,6 +30,7 @@ import type {
 
 /** 地理：城市与地点搜索 / Geo: cities and place search */
 export const geoApi = {
+  publicState: (signal: AbortSignal) => get<PublicState>('/geo/public-state', undefined, signal, 'no-store'),
   /** 已上线城市列表 / Live city list */
   cities: () => get<CityItem[]>('/geo/cities'),
   /** 地点模糊搜索（国家/省份/城市，中英文） / Fuzzy place search (country/province/city, Chinese & English) */
@@ -38,8 +40,8 @@ export const geoApi = {
 /** 观察记录 / Observations */
 export const observationApi = {
   /** 轻量点位（客户端聚合用） / Lightweight points (for client-side clustering) */
-  points: (q: ObservationQuery, limit = 8000) =>
-    get<ObservationPointResult>('/observation/points', { ...q, limit }),
+  points: (q: ObservationQuery, limit = 8000, signal?: AbortSignal) =>
+    get<ObservationPointResult>('/observation/points', { ...q, limit }, signal),
   /** 卡片分页列表（最新优先；photoOnly = 仅有图记录，照片墙用） / Paginated card list (newest first; photoOnly = records with photos only, for photo walls) */
   list: (q: ObservationQuery, pageIndex = 1, pageSize = 30, photoOnly = false, signal?: AbortSignal) =>
     get<PageData<ObservationCard>>('/observation/list', { ...q, pageIndex, pageSize, photoOnly }, signal),

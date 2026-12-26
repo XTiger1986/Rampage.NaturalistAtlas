@@ -1,5 +1,8 @@
 using Rampage.Validation;
 using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Rampage.NaturalistAtlas.Model.Dto
 {
@@ -8,6 +11,9 @@ namespace Rampage.NaturalistAtlas.Model.Dto
     /// </summary>
     public class GeneralSetting
     {
+        /// <summary>保留其他部署或新版本加入的配置，表单不会覆盖未声明字段。</summary>
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? AdditionalData { get; set; }
 
         /// <summary>
         /// 网站名称 / Site name
@@ -49,14 +55,14 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// 默认城市ID（主库 city 表 SERIAL 主键；MVP 单城市北京种子 id=1）
         /// Default city id (SERIAL pk of the city table in the main DB; MVP single-city Beijing seed id=1)
         /// </summary>
-        [IntegerRange(MinValue = 1, MaxValue = 9999)]
+        [IntegerRange(MinValue = 1)]
         public int DefaultCityId { get; set; } = 1;
 
         /// <summary>
         /// 隐藏观察内容的前端缓存 TTL（秒）。运营隐藏观察后，主站须在该时限内不可见（产品要求默认 300 秒）
         /// Front-end cache TTL in seconds for hidden observations. After an operator hides one, the main site must stop showing it within this window (product default: 300s)
         /// </summary>
-        [IntegerRange(MinValue = 0, MaxValue = 3600)]
+        [IntegerRange(MinValue = 30, MaxValue = 300)]
         public int HiddenObservationCacheTtlSeconds { get; set; } = 300;
 
         /// <summary>
@@ -101,8 +107,8 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// iterate these). The cap sizes for the full city set: 362 cities ≈ 1,500 chars (≈4 chars per id
         /// plus commas), so 4,000 leaves ample growth room
         /// </summary>
-        [StringLength(Min = 1, Max = 4000)]
-        public string CollectionCityIds { get; set; } = "1";
+        [StringLength(Min = 0, Max = 4000)]
+        public string? CollectionCityIds { get; set; } = "1";
 
     }
 }

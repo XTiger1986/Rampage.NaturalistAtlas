@@ -80,5 +80,8 @@ namespace Rampage.NaturalistAtlas.BLL
         /// List provinces of a country (cascade dropdown source, name A→Z)
         /// </summary>
         List<Province> GetProvinceListByCountry(int countryId);
+
+        /// <summary>编辑城市用的启用区划及当前已关联的停用区划。</summary>
+        List<Province> GetCityProvinceOptions(int? currentId);
     }
 }

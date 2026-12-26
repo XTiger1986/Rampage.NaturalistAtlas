@@ -26,7 +26,11 @@ namespace Rampage.NaturalistAtlas.DAL
         /// <param name="cityId">城市 id / City id</param>
         /// <param name="taxonId">taxon.id</param>
         /// <param name="rows">12 个月行（month 1~12）/ The 12 month rows</param>
-        void SaveMonths(int cityId, string taxonId, List<EmergenceHistory> rows);
+        /// <param name="sourceTaxonId">发起请求时的 iNat 分类号</param>
+        /// <param name="coverageFrom">最早有记录月份</param>
+        /// <param name="coverageTo">最新有记录月份</param>
+        void SaveMonths(int cityId, string taxonId, List<EmergenceHistory> rows, string sourceTaxonId,
+            string? coverageFrom, string? coverageTo);
 
         /// <summary>
         /// 选取待刷新直方图的分类：该城市有可见观察的分类，按直方图缓存新旧排序

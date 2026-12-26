@@ -128,7 +128,10 @@ function haversineKm(lng1: number, lat1: number, lng2: number, lat2: number): nu
           {{ t('explore.inView', { n: formatNumber(total) }) }}
         </span>
       </div>
-      <div class="mt-1 flex min-h-6 items-center justify-between">
+      <div class="mt-1 flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <NCheckbox v-model:checked="filter.photoOnly" size="small" class="text-xs">
+          {{ t('explore.photoOnly') }}
+        </NCheckbox>
         <NCheckbox v-model:checked="sortByDistance" size="small" class="text-xs">
           {{ t('explore.sortByDistance') }}
         </NCheckbox>

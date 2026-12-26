@@ -7,7 +7,7 @@
     bool isCreate = data.Id <= 0;
     ViewBag.PageTitle = isCreate ? "添加城市" : "编辑城市";
     List<Country> countryList = ViewBag.CountryList ?? new List<Country>();
-    Province? CurrentProvince = ViewBag.CurrentProvince;
+    List<Province> provinceList = ViewBag.ProvinceList;
 }
 
 @section Head {
@@ -49,11 +49,21 @@
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label" for="seltProvinceId">所属省份</label>
                 <div class="col-sm-10">
-                    <select id="seltProvinceId" name="ProvinceId" class="form-select" style="max-width:320px" data-selected="@(data.ProvinceId)"
-                            data-fallback-id="@(CurrentProvince?.Id)" data-fallback-name="@(CurrentProvince?.Name)">
+                    <select id="seltProvinceId" name="ProvinceId" class="form-select" style="max-width:320px"
+                            data-selected="@data.ProvinceId" data-country="@data.CountryId">
                         <option value="">不设置（城市国家或暂无区划）</option>
+                        @foreach (var province in provinceList)
+                        {
+                            <option value="@province.Id" data-country="@province.CountryId" selected="@(data.ProvinceId == province.Id)">
+                                @province.Name@(string.IsNullOrEmpty(province.Code) ? "" : $"（{province.Code}）")@(province.Status == CommonStatus.Enabled ? "" : "（已停用）")
+                            </option>
+                        }
                     </select>
-                    <div class="form-text">随国家联动加载该国的启用一级区划；已指向的停用省份会以「（已停用）」标注保留，可改选启用区划后保存。</div>
+                    <div class="form-text">选择国家后显示对应省份，原已停用的省份仍可保留。</div>
+                    <label id="clearProvinceBox" class="form-check mt-2 text-warning" hidden>
+                        <input type="checkbox" class="form-check-input" name="ClearProvince" value="true" id="clearProvince" />
+                        确认清除当前省份关联
+                    </label>
                     <div class="invalid-feedback" verify-name="ProvinceId"></div>
                 </div>
             </div>
@@ -90,6 +100,7 @@
                         <input type="number" step="0.000001" name="SwLat" class="form-control sp-mono" value="@data.SwLat" placeholder="纬度 -90 ~ 90" />
                     </div>
                     <div class="invalid-feedback" verify-name="SwLng"></div>
+                    <div class="invalid-feedback" verify-name="SwLat"></div>
                 </div>
             </div>
             <div class="row mb-3">
@@ -100,6 +111,7 @@
                         <input type="number" step="0.000001" name="NeLat" class="form-control sp-mono" value="@data.NeLat" placeholder="纬度 -90 ~ 90" />
                     </div>
                     <div class="invalid-feedback" verify-name="NeLng"></div>
+                    <div class="invalid-feedback" verify-name="NeLat"></div>
                 </div>
             </div>
 
@@ -153,46 +165,19 @@
 </div>
 
 @section Foot {
+    <script src="~/assets/js/admin-city.js" asp-append-version="true"></script>
     <script>
         $(function () {
-            // 国家→省份级联：切换国家时拉取该国启用区划；data-selected 携带回显值
-            var $country = $('#seltCountryId');
-            var $province = $('#seltProvinceId');
-
-            function loadProvinces(countryId, selectedId) {
-                $province.prop('disabled', true).empty()
-                    .append($('<option></option>').val('').text('不设置（城市国家或暂无区划）'));
-                if (!countryId) { $province.prop('disabled', false); return; }
-                $.getJSON('/api/province/list', { countryId: countryId }, function (jsonResult) {
-                    if (jsonResult && jsonResult.IsSuccess && jsonResult.Data) {
-                        $.each(jsonResult.Data, function (i, item) {
-                            $province.append($('<option></option>').val(item.Id).text(item.Name + (item.Code ? '（' + item.Code + '）' : '')));
-                        });
-                        if (selectedId) { $province.val(String(selectedId)); }
-                    }
-                    // 级联列表只含启用省份：当前指向的停用省份不在其中时补一个回显项，
-                    // 防止下拉显示"不设置"、保存时静默丢掉省市关联
-                    // The cascade serves enabled provinces only: when the pointed-to province is
-                    // disabled and absent, inject an echo option so saving never silently drops it
-                    var fallbackId = $province.data('fallback-id');
-                    if (selectedId && String(selectedId) === String(fallbackId)
-                        && !$province.find('option[value="' + fallbackId + '"]').length) {
-                        var fallbackName = $province.data('fallback-name') || ('#' + fallbackId);
-                        $province.append($('<option></option>').val(fallbackId).text(fallbackName + '（已停用）'));
-                        $province.val(String(fallbackId));
-                    }
-                    $province.prop('disabled', false);
-                }).fail(function () { $province.prop('disabled', false); });
-            }
-
-            $country.on('change', function () { loadProvinces($(this).val(), null); });
-            // 初始回显：编辑态用已有国家 + 原省份
-            loadProvinces($country.val() || '', $province.data('selected'));
-
+            var provinceReady = CityPages.bindProvinces(
+                document.getElementById('seltCountryId'), document.getElementById('seltProvinceId'),
+                document.getElementById('clearProvinceBox'), document.getElementById('clearProvince'));
             RPG.FormSubmitter('CityForm', {
                 validationHandler: function (formData) {
                     if (!formData.CountryId) {
                         return { CountryId: '请选择所属国家' };
+                    }
+                    if (!provinceReady()) {
+                        return { ProvinceId: '请选择省份，或确认清除当前关联' };
                     }
                     // bbox 交叉校验（服务端亦校验，此处提前给出字段级反馈）
                     var swLng = parseFloat(formData.SwLng), swLat = parseFloat(formData.SwLat);

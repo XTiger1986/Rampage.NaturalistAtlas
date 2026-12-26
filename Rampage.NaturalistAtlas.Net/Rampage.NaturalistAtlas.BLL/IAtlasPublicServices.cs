@@ -13,6 +13,8 @@ namespace Rampage.NaturalistAtlas.BLL
     /// </summary>
     public interface IAtlasGeoService : ISuperService<City, ICityDao>
     {
+        PublicStateDto GetPublicState();
+
         /// <summary>
         /// 已启用城市列表（带国家/省份名与 bbox 中心点，缓存 10 分钟）
         /// Enabled cities with country/province names and bbox centers (cached for 10 minutes)

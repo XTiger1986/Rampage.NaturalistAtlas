@@ -2,12 +2,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | v1.0 |
+| 文档版本 | v1.1 |
 | 适用代码 | `Rampage.NaturalistAtlas.Web`（前端）、`Rampage.NaturalistAtlas.WebApi`（公开站接口） |
-| 关联文档 | 《自然地图志产品文档》v0.3（`documents/产品文档/自然地图志产品文档.md`） |
+| 关联文档 | [产品文档](NaturalistAtlas.ProductDocument.md) · [后台操作](NaturalistAtlas.Management.md) · [采集器](NaturalistAtlas.Collector.md) |
 | 读者 | 前端工程师、后端工程师（§6 接口契约）、设计与测试 |
 
-> 本文是前端开发的"施工图"。骨架代码已全部落地并可构建运行，每个待完善点在代码中以 `TODO(设计文档§x.y)` 标注，与本文章节号一一对应；开发前先读对应章节，完成后删除 TODO 并在 §10 勾选。
+> 本文记录主站界面、查询口径和公开接口。性能预算是目标，隔离环境的测试范围及结果见[升级与验证](../DeploymentDocuments/Atlas-Upgrade-And-Verification.md)。
 
 ---
 
@@ -21,11 +21,11 @@
 | 构建 | Vite | 7 | 秒级冷启动；`manualChunks` 拆出 maplibre / echarts / naive 三个大块 |
 | 类型 | TypeScript strict | 5.9 | 开启 `noUnusedLocals` / `noUnusedParameters`，`npm run build` 前置 `vue-tsc -b` |
 | 地图 | MapLibre GL JS | 5.24 | 开源免 key；单引擎同时支持 mercator / globe 投影、地形、天空、fill-extrusion，2D/2.5D/3D 不需换库 |
-| 客户端聚合 | supercluster | 9 | 1 万点建索引 < 100ms，缩放/平移零请求 |
+| 客户端聚合 | supercluster | 9 | 按视野聚合。城市点位被截断后，缩小范围可补查 |
 | UI 组件 | naive-ui | 2.45 | 按需引入、TS 友好、`themeOverrides` 可被设计令牌完全驱动 |
 | 样式 | Tailwind CSS v4 | 4.2 | `@theme inline` 把 CSS 变量映射为语义类，主题切换零重渲染 |
-| 数据请求 | @tanstack/vue-query | 5 | 缓存、去重、`keepPreviousData` 防闪烁、离线禁用 |
-| 状态 | Pinia（setup store） | 3 | 城市、筛选、地图视图、主题、UI 五个 store |
+| 数据请求 | @tanstack/vue-query | 5 | 缓存与去重、分页、按公开版本清理内容 |
+| 状态 | Pinia（setup store） | 3 | 城市、筛选、榜单、地图视图、主题、UI |
 | 图表 | ECharts + vue-echarts | 6 / 8 | 物候曲线、类群环图；按需注册（`plugins/echarts.ts`） |
 | 工具 | @vueuse/core、@vueuse/motion | 15 / 3 | 响应式断点、防抖、入场动效 |
 | 国际化 | vue-i18n（composition 模式） | 11 | 中文优先，英文完整对照 |
@@ -35,23 +35,23 @@
 ```
 src/
 ├── api/            http.ts（请求封装 + camelCase 转换）、types.ts（接口契约）、atlas.ts（每个端点一个函数）
-├── composables/    queries.ts（全部 vue-query 钩子）、useUrlSync.ts、useResponsive.ts
+├── composables/    queries.ts、useUrlSync.ts、usePublicState.ts、useNavigation.ts、useResponsive.ts
 ├── i18n/           zh-CN.ts、en-US.ts（类型受 zh-CN 约束）、index.ts
 ├── map/            MapEngine.ts、basemaps.ts、viewModes.ts
-│   └── layers/     ObservationCardLayer、HeatmapLayer、GlobalTileLayer、CityBoundsLayer、SpeciesFocusLayer、markers.css
+│   └── layers/     ObservationCardLayer、HeatmapLayer、GlobalTileLayer、CityBoundsLayer、CityLabelLayer、SpeciesFocusLayer、markers.css
 ├── plugins/        echarts.ts
 ├── router/         index.ts
-├── stores/         theme、city、filter、mapView、ui
+├── stores/         theme、city、filter、rank、mapView、ui
 ├── styles/         main.css（Tailwind 入口 + 全局样式）
 ├── theme/          tokens.css（设计令牌）、themes.ts、naiveTheme.ts、taxonPalette.ts
-├── utils/          format.ts
+├── utils/          format.ts、viewportBounds.ts、emergence.ts、csv.ts、reported.ts 等
 ├── components/
 │   ├── layout/     AppShell、TopBar、CitySelect、ThemeSwitcher、SidePanel、MobileSheet
 │   ├── map/        MapCanvas、MapHud、ViewModeSwitch、LayerSwitcher、GeoSearchBox、TaxonLegendFilter、TimeSlider
 │   ├── common/     TaxonChip、PanelHeader、QueryState、EmptyState、LicenseBadge
 │   ├── observation/PhotoCard、PhotoLightbox、ReportDialog
 │   ├── species/    SpeciesRankItem、PhotoWall、EmergenceChart
-│   ├── phenology/  PhenologyMatrix
+│   ├── phenology/  PhenologyMatrix、matrixRows.ts、matrixPng.ts
 │   └── stats/      OverviewCards、TaxonDonut
 └── views/          Explore、Overview、SpeciesList、SpeciesDetail、Phenology、Gaps、NotFound
 ```
@@ -59,11 +59,11 @@ src/
 ### 1.3 编码规范
 
 1. **注释**：每个文件顶部写用途与关键约定；导出函数/组件 props 写 JSDoc；非显然的约束（阈值、口径、兼容性）就地说明。
-2. **取数只走 `composables/queries.ts`**：组件禁止直接调用 `api/atlas.ts`；queryKey 统一 `[领域, 动作, 参数对象]`。
+2. **集中取数**。业务查询由 `composables/queries.ts` 管理，`queryKey` 包含领域、动作及实际参数。公开版本由 `usePublicState` 复核，城市目录由 `city.load()` 加载。
 3. **颜色只走令牌**：组件内禁止硬编码色值，用 Tailwind 语义类（§3.4）或 `var(--c-*)`；类群色只从 `taxonPalette.ts` 取。
 4. **地图只走 `MapEngine` 与图层类**：Vue 组件不直接持有 `maplibregl.Map`；唯一的胶水层是 `MapCanvas.vue`（store → 引擎命令，moveend → store）。
 5. **自有地图资源 id 统一 `atlas-` 前缀**，避免与底图样式冲突。
-6. **照片出现处必带 `LicenseBadge`**（产品文档 §9 版权要求）。
+6. **照片署名**。面板和大图使用 `LicenseBadge`。地图 HTML 缩略卡展示授权微标，完整署名见大图。代表图署名来自同一张图（产品文档 §9）。
 7. **i18n**：界面文案一律 `t('key')`；新增 key 同时补 `zh-CN.ts` 与 `en-US.ts`（en-US 类型受约束，漏写会编译失败）。
 8. **提交前**：`npm run build` 必须通过（含类型检查）。
 
@@ -75,9 +75,11 @@ src/
 | `VITE_TIANDITU_KEY` | 空 | 天地图 key；为空则底图列表不出现天地图 |
 
 ```bash
-npm install --include=dev   # 全局 npm 配置了 omit=dev 时必须带 --include=dev
+npm ci --include=dev        # 使用锁文件，包含测试和构建依赖
 npm run dev                 # http://localhost:5174（固定端口，区别于 SourcePower 前端）
 npm run build               # vue-tsc -b && vite build
+npm test                    # Vitest
+node ../scripts/test-atlas-web.mjs  # Chrome + 模拟 API，使用本机 5197 端口
 ```
 
 ---
@@ -228,19 +230,19 @@ npm run build               # vue-tsc -b && vite build
 
 ### 4.3 布局与路由
 
-**布局（`AppShell.vue`）**：地图常驻全屏底层；TopBar（56px，城市切换 / 导航 / 主题 / 语言）悬浮顶部；页面内容以**侧栏**（桌面 ≥ 1024px，宽 420px，玻璃面板，可收起）或**底部抽屉**（移动端，三档吸附，§7.2）叠加在地图上；MapHud（图例筛选、时间滑块、视图模式、图层开关、地点搜索）悬浮于地图四角。切换路由不重建地图。
+`AppShell.vue` 让地图常驻全屏底层。桌面（≥ 1024px）在顶部显示导航与地点搜索，内容显示于可收起的 420px 侧栏。移动端将导航与搜索放进三档底部抽屉（§7.2）。两端顶部均保留城市、主题与语言切换。`MapHud` 提供图例、时间滑块、视图与图层开关、取数范围和失败重试提示。切换路由不重建地图。
 
 | 路由 | 名称 | 视图 | 地图联动 |
 |---|---|---|---|
 | `/` | explore | ExploreView：本视野观察卡片列表 | 照片卡层 + 热力；列表悬停高亮地图卡片 |
 | `/overview` | overview | OverviewView：城市总览 | 保持探索图层 |
-| `/species` | species | SpeciesListView：物种榜 | 保持探索图层 |
-| `/species/:id` | species-detail | SpeciesDetailView | SpeciesFocusLayer 高亮该种分布 + iNat 分布范围 |
-| `/phenology` | phenology | PhenologyView：物候矩阵 | 点击矩阵行跳转物种详情 |
-| `/gaps` | gaps | GapsView（P2 占位） | — |
+| `/species` | species-list | SpeciesListView 物种榜 | 保持探索图层 |
+| `/species/:id` | species-detail | SpeciesDetailView | SpeciesFocusLayer 高亮本市分布点与源站分布图层 |
+| `/phenology` | phenology | PhenologyView 物候矩阵与曲线 | 点击矩阵行更新曲线与 `taxon` 参数 |
+| `/gaps` | gaps | GapsView 集邮缺口 | 图例筛选联动 |
 | `/:pathMatch(.*)*` | not-found | NotFoundView | — |
 
-路由 meta：`titleKey`（i18n 页面标题）、`nav`（是否出现在顶部导航）。
+`titleKey` 对应页面标题的 i18n 键。`nav` 标记所属导航，物种详情归入物种榜。桌面和移动端通过 `useNavigation` 共用五个入口。
 
 ### 4.4 图层栈
 
@@ -250,7 +252,7 @@ npm run build               # vue-tsc -b && vite build
 2. `CityBoundsLayer`：城市范围外半透明遮罩（带洞多边形）+ 虚线边框
 3. `GlobalTileLayer`：iNat / GBIF 全球瓦片（全球视角时显现）
 4. `HeatmapLayer`：本地观察热力（按类群色加权）
-5. `SpeciesFocusLayer`：物种详情页的分布点 + 分布范围瓦片
+5. `CityLabelLayer` 显示可点选的城市地名。物种详情挂载 `SpeciesFocusLayer` 展示分布点和可用的分布范围瓦片。
 6. `ObservationCardLayer`：照片卡与聚合簇（HTML Marker，始终在 canvas 之上）
 
 ### 4.5 状态管理与 URL 同步
@@ -258,25 +260,41 @@ npm run build               # vue-tsc -b && vite build
 | store | 职责 | 持久化 |
 |---|---|---|
 | `theme` | `theme`、`seasonMonth`、`accentOverride`、naive 主题对象；watch 写 `data-theme`、`--c-accent`、meta theme-color | `na.theme` |
-| `city` | 城市列表（后端 `/geo/cities`；失败回落内置 `FALLBACK_CITIES`，id 为负=离线）、`currentSlug`、`current`、`currentId`、`offline` | URL `city` |
-| `filter` | `iconicTaxa`、`monthRange`、`quality`（默认 `[1,2]`）、派生 `query`（含 cityId） | URL `t` `m` `q` |
+| `city` | 城市目录、`requestedSlug`、`currentId`、`defaultCityId`、`loading` 和 `offline` | URL `city` |
+| `filter` | 类群、月或旬、鉴定级别（默认 `[1,2]`）、仅看有图，派生含城市 ID 的查询 | URL `t` `m` `u` `d` `q` `p` |
+| `rank` | 排序、搜索词、页码 | 榜单与物种详情 URL `order` `keyword` `page` |
 | `mapView` | `mode`、`basemap`、`globalProvider`、`overlays`（cards/heatmap/global/cityBounds）、`bounds`、`zoom`、`inGlobalView`、`ready` | mode/basemap/provider/overlays |
-| `ui` | `panelOpen`、`sheetSnap`、`lightboxId`、`reportId`、`hoverId` | 否 |
+| `ui` | `publicRevision`、`panelOpen`、`sheetSnap`、`lightboxId`、`reportId`、`hoverId`、`presenting` | 否 |
 
-URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beijing`、`t=1,6,9`、`m=3-5`（全年省略，可跨年 `11-2`）、`q=1`（默认 `1,2` 省略）。首次进入 URL → store，之后 store → URL。
+**城市与筛选**。初次访问及历史前进、后退都从目标 URL 恢复。控件操作通过 `router.replace` 更新当前项，保留其他查询参数和锚点。城市按有效的 `city`、已启用的后台默认城市、首个已启用城市依次选择。目录和公开状态都就绪后才回写解析出的城市，避免异步返回覆盖分享链接。
 
-**离线模式**：`/geo/cities` 失败时使用内置城市（负 id），所有数据查询 `enabled=false`，面板显示"后端未连接"空态，地图、底图、全球瓦片仍可用——方便前端独立开发。
+| URL 示例 | 作用 |
+|---|---|
+| `city=beijing&t=1,6,9` | 城市 slug 和类群代码（1~14），类群缺省时全选 |
+| `m=3-5` 或 `m=11-2` | 月份区间，支持跨年，全年省略 |
+| `u=tenDay&d=7-9` | 当年 1~36 旬，换算为含首尾日期的 `d1`、`d2`。与 `m` 互斥，全年省略 `d` |
+| `q=1&p=1` | 研究级、仅看有图。`q=2` 为待鉴定，两种全选时省略 `q`。关闭有图筛选时省略 `p` |
+| `order=observer&keyword=bird&page=2` | 榜单状态随物种详情链接保留。默认记录数排序、空搜索词及第 1 页省略 |
+| `taxon=123` | 物候日历中选中的本站物种 ID |
+
+**目录重连**。首次加载目录失败时使用内置城市（负 ID）定位地图，保留网址中的选择。面板提供重连，公开状态复核成功时也会重试离线目录。并发调用共享一次 `city.load()`。
+
+**公开状态复核**（`usePublicState.ts`）。底图和筛选可独立使用。首次复核成功前暂停展示站内记录。轮询只取 `/geo/public-state`，不定时重拉全部内容。
+
+1. 有效期取响应中的 `hiddenObservationCacheTtlSeconds`（30~300 秒），从该次请求发起时计算。下一次复核间隔取剩余有效期的一半，最长 60 秒。页面隐藏时暂停轮询，重新可见、`pageshow` 或联网时立即检查是否到期并复核。
+2. 请求超时 8 秒。失败或响应无效不续期，活动页面 10 秒后重试。旧版本超期时即使网络请求仍在等待，也暂停展示，提供手动重试。
+3. 版本变化或到期时，清除观察、物种、总览、物候、缺口、分类查询及预取数据，撤下点位、热力与详情，关闭大图及举报框。保留底图、城市和筛选。复核成功后按新的本地 `publicRevision` 重建面板，版本未变且未过期时仅续期。
 
 ### 4.6 性能预算
 
 | 项 | 预算 | 手段 |
 |---|---|---|
 | 首屏可交互 | ≤ 2s（4G） | 路由懒加载；maplibre/echarts/naive 独立 chunk；地图先渲染底图再灌点位 |
-| 点位接口 | 单次 ≤ 8000 点（最大 10000），gzip 后 ≈ 400KB | 超限返回 `truncated`，前端提示"放大查看更多" |
+| 点位接口 | 主站单次 ≤ 8,000 点，API 上限 10,000 | 截断后按缩小的视野补查，全城与视野分别提示 |
 | 聚合索引 | 1 万点建索引 < 100ms | supercluster（radius 64，maxZoom 16） |
 | 单屏 Marker | ≤ 400 | 按视野 diff 增删 HTML Marker，复用 DOM |
 | 帧率 | 平移缩放 ≥ 50fps | moveend 才重绘 Marker；热力为 GPU 图层 |
-| 请求去重 | 同筛选 2~10 分钟内不重复请求 | vue-query staleTime：明细 2 分钟、统计 10 分钟（与后端缓存一致） |
+| 请求去重 | 复用同一公开版本下的相同查询 | Vue Query 明细新鲜期 2 分钟、统计 10 分钟。视野点位闲置 30 秒后可回收，内容撤下优先清理 |
 
 ---
 
@@ -284,113 +302,76 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 
 ### 5.1 地图探索 · 照片卡（P0，`ObservationCardLayer`、`ExploreView`、`PhotoCard`）
 
-**已实现**：城市级点位一次拉取（`/observation/points`）→ supercluster 聚合 → 聚合簇（数量 + 类群构成 conic-gradient 色环）/ 照片卡（方图 + 类群色边）；zoom ≥ 15 展开为带物种名的大卡片；点击簇缩放到展开级别，点击卡片开大图；侧栏列出当前视野内观察卡片（`/observation/list` + bbox），悬停列表高亮地图卡片。
-
-**待开发**（`TODO(设计文档§5.1)`）：
-
-1. **下拉加载更多**：`useObservationList` 改为 `useInfiniteQuery`，`getNextPageParam = pager.pageIndex < pager.totalPage ? pageIndex + 1 : undefined`；列表底部放 `IntersectionObserver` 哨兵（`useIntersectionObserver`），每页 30 条；视野变化（`mapView.bounds` 防抖 400ms）时重置。
-2. **按距离地图中心排序**：纯前端对当前页排序（Haversine），开关放列表头；不改接口。
-3. **截断提示**：`pointResult.truncated` 为真时在 MapHud 顶部显示"当前条件共 N 条，地图显示最新 8000 条，放大或加筛选查看更多"。
-4. **卡片入场动效**：新增 Marker 使用 `scale(.6)→1` + 透明度 180ms（`--ease-out`），`prefers-reduced-motion` 时跳过。
-
-**验收**：聚合簇缩放散开流畅无闪烁；卡片含照片、物种名（中/英/学名）、观察者、拍摄时间、版权署名；类群切换后地图与列表 1 秒内响应。
+1. **全城点位**。城市视角下，地图与提示条共享 `/observation/points` 查询。先按城市及筛选取最新 8,000 条以内的点位，返回不足上限时直接以行数为总数，达到上限时再核对总数。仅总数超过返回量才标记 `truncated`。
+2. **视野补查**。全城结果截断、当前筛选已返回且视野范围缩小后，等待边界稳定 400 ms，带城市 ID 和 `bbox` 补查。边界四周各留 6% 的聚合余量，仍能覆盖整座城市时跳过。平移后按新范围查询，若补查仍截断则提示当前范围的总量。失败时可重试。
+3. **地图展示**。supercluster 生成带类群色环的聚合簇和单条卡片，缩放级别 ≥ 15 时显示物种名。点击簇放大，点击卡片打开详情。侧栏悬停可高亮地图卡片。
+4. **探索列表**。按实际视野边界查询 `/observation/list`，不使用点位聚合余量。视野变化后防抖 400 ms，新范围从首页开始，每页 30 条，接近底部时加载下一页。默认按观察日期从新到旧，可按离视野中心的距离重排已加载记录。
+5. **有图条件**。默认保留无图历史记录。勾选「仅看有图」同步更新点位、探索列表、物种榜及全年矩阵。该条件不替代城市总览、缺口和物候曲线各自的统计口径。
 
 ### 5.2 类群图例筛选（P0，`TaxonLegendFilter`、`stores/filter.ts`）
 
-**已实现**：13 个类群芯片（字形 + 类群色），单击切换多选，双击"只看该类"（`soloTaxon`），"全部"复位；总览页类群环图点击扇区同样调用 `soloTaxon`；筛选写入 URL `t`。
+图例显示 13 个类群，可横向滚动。单击切换多选，空选表示全部。双击或长按 500 ms 只看该类，长按后抑制紧随的单击。总览环图点击扇区同样调用 `soloTaxon`。
 
-**待完善**：触屏无双击习惯，移动端改为长按 500ms 触发"只看该类"（`onLongPress`，@vueuse/core）。
-
-**交互规则**：空选 = 全部；多选时未选类群芯片置灰 40%；与月份区间、鉴定级别组合（AND），任一变化触发点位与列表重新查询（`keepPreviousData` 避免闪空）。移动端芯片横向滚动，仅显示字形。
+类群与月或旬、鉴定级别、有图条件取交集。研究级和待鉴定至少保留一项。清除筛选恢复全类群、全年、两种级别及不限照片。「仅看有图」开关在探索列表。只有同城同一公开版本的全城点位可在切换筛选时短暂沿用旧结果。
 
 ### 5.3 双视角 · 全球瓦片（P0，`GlobalTileLayer`）
 
-**已实现**：`zoom < min(GLOBAL_ZOOM(8), 城市完整显示级别 − 1.5)` 或视野中心离开当前城市 bbox 时进入全球视角（相对阈值保证北京、重庆这类大城市完整显示时——级别本身就 < 8——仍是城市视角）——显示 iNat v1 热力（或 GBIF v2 密度）瓦片，同时隐藏本地照片卡/热力；回到城市内自动切回。筛选（类群 → `iconic_taxa`、月份 → `month`、鉴定级别 → `quality_grade`）同步为瓦片 URL 参数；GBIF 按主题选配色。
+当 `zoom < min(8, 城市完整显示级别 − 1.5)` 或视野中心离开已选城市 bbox 时进入全球视角，隐藏本地照片卡和热力，暂停本地点位查询。回到城市内后恢复。提示条提供返回已选城市的入口。
 
-全球视角下，探索侧栏标题显示「全球视角」及当前经纬度范围。相机停止移动后防抖 400 ms，按 bbox 跨城市分页查询本站已收录的公开观察记录，保留类群、时间和鉴定级别筛选。跨日界线时使用西边界大于东边界的 bbox，后端将经度条件分成日界线两侧，合并排序、计数和分页。无记录时显示视野空态。地图提示条显示当前瓦片来源及返回已选城市的入口。
-
-**待完善**：
-
-1. **渐变衔接**：进入/退出全球视角时对 `raster-opacity` 做 400ms 过渡（`raster-opacity-transition`），本地 Marker 同步淡出。
-2. **源站异常降级**：瓦片 `error` 事件累计 > 5 次时隐藏全球层并提示，避免满屏破图。
+- **本站列表**按实际 bbox 跨城市分页，不传 `cityId`，保留类群、时间、鉴定级别和有图条件。侧栏显示经纬度范围。西界大于东界表示跨日界线，服务端合并日界线两侧记录后排序、计数和分页。
+- **外部瓦片**可切换 iNaturalist 热力或 GBIF 密度。iNaturalist 接收类群、月份与鉴定级别，旬档扩大到覆盖月份。GBIF 按主题配色。两者均不应用本站的有图筛选。提示条说明实际范围。当前来源累计超过 5 次匹配的非取消错误时隐藏瓦片并提示。
 
 ### 5.4 时间滑块 ·「城市苏醒」（P1，`TimeSlider`）
 
-**已实现**：1~12 月双柄区间（支持跨年，如 11~2）、播放/暂停（从起始月逐月推进，每月停留 1.8s，`PLAY_INTERVAL`）；播放中写 `filter.monthRange`，区间起始月同步 `theme.seasonMonth`（光谱主题强调色随月变化）；点位按月缓存，第二轮播放零请求。
+月档（1~12）和旬档（当年 1~36）使用双滑块。播放从当前区间起点开始，按所选粒度每 1.8 秒推进一档并循环，地图照片卡与热力随筛选更新。当前月控制季节字幕与光谱主题强调色。投屏时隐藏内容面板。
 
-**待开发**（`TODO(设计文档§5.4)`）：
-
-1. **逐旬播放档位**：档位 `月 | 旬`；旬模式前端按 `d1/d2` 日期窗查询（当年 1~36 旬），点位接口已支持 `d1/d2`。
-2. **季节剧本文案**：每月一条（3 月山樱与早蝶 → 4 月候鸟过境 → 6 月萤火虫 → 10 月真菌季…），放 i18n `season.script[1..12]`，播放时在滑块上方以字幕形式淡入。
-3. **投屏模式**：全屏按钮 + 隐藏侧栏 + 放大字幕，便于教师课堂演示（US-05）。
-4. 播放时预取下一月点位（`queryClient.prefetchQuery`），保证切换无等待。
+城市视角、有效城市和公开版本均就绪时，播放会通过 `pointsOptions` 预取下一档全城点位，与地图共用查询键。已过期的公开版本及全球视角不预取。
 
 ### 5.5 城市物种榜（P0，`SpeciesListView`、`SpeciesRankItem`）
 
-**已实现**：按记录数/观察者数排序、物种名关键字搜索（防抖 300ms）、组合筛选联动、分页；条目显示代表图、中/英/学名、类群芯片、受威胁标记、记录数/观察者数、最近观察日期；点击进入物种详情。
-
-**待开发**（`TODO(设计文档§5.5)`）：
-
-1. **稀缺物种榜**：新增排序 `order=rare`（记录数升序、观察者最少，且 research ≥ 1 以排除误鉴定）——后端 `ObservationDao.SelectSpeciesRankPage` 增加分支即可。
-2. **榜单导出**：导出当前筛选下前 500 条为 CSV（前端生成，字段：学名、中文名、类群、记录数、观察者数、最近日期）。
-3. **数据窗口说明**：榜单头注明"统计口径：{城市} · {鉴定级别} · {月份区间}"（产品文档 §4.3）。
+- 按记录数或观察者数降序，跨页比例条以第 1 页首名为基准。稀缺榜（`order=rare`）只计研究级，按记录数、观察者数依次升序，隐藏比例条。
+- 榜头显示城市、实际鉴定范围、月份或旬档的起止日期、有图条件。每页 30 条。物种名搜索最多 50 个字符，防抖 300 ms。改城市、筛选、排序或关键词时回到第 1 页，恢复链接时保留目标页，越界时回到末页。
+- 条目展示名次、代表图与署名、名称、类群及当前排序指标。详情链接保留榜单查询参数，返回时在数据就绪后恢复面板滚动位置。移动端排序和搜索可换行。
+- CSV 使用点击时的查询与排序，最多取 5 页、每页 100 条。尚未取得榜单数据、搜索防抖中或城市目录离线时不可导出。
 
 ### 5.6 物种详情 · 照片墙（P0，`SpeciesDetailView`、`PhotoWall`、`SpeciesFocusLayer`）
 
-**已实现**：分类档案（中/英/学名、类群、受威胁）、本市记录数/观察者数/首末次日期、照片墙（最新 60 张有图记录）、物候曲线（§5.7）、地图聚焦该物种本市分布点 + iNat 全球分布范围瓦片（有源站 taxon id 时）。
+详情展示分类档案、已同步的分类祖先链、本市记录和观察者数、首末次日期、曲线及相似物种。祖先链跳过尚未同步的层级。相似物种来自同来源、同祖先链且本市有记录的其他物种，最多 12 个。代表图保留作者与授权，链接内使用纯文本署名。
 
-**待开发**（`TODO(设计文档§5.6)`）：
-
-1. **瀑布流 + 无限滚动**：照片墙改用 `/observation/list?taxonId=&cityId=` 分页（每页 30），CSS `columns` 瀑布流（桌面 3 列、移动 2 列），哨兵触发下一页。
-2. **分类阶元面包屑**：`taxon.ancestry` 为源站 id 链，需后端补 `GET /api/taxon/{id}/ancestors`（返回各级学名/中文名）后渲染"界 › 门 › 纲 › 目 › 科 › 属"。
-3. **最佳观察时间文案**：由物候曲线计算峰值旬/月与占比 ≥ 10% 的连续区间，生成"最常在 4 月中旬 ~ 5 月下旬被记录"（前端纯计算，注明样本量）。
-4. **相似物种推荐**：同属且本市有记录的物种（需后端接口，P2）。
+物种详情接口提供最新 60 条以内的有图记录及最多 3,000 个分布点。首图用于详情头部，照片墙另按 `/observation/list?cityId=…&taxonId=…&photoOnly=true` 每页 30 条加载，采用两列瀑布流。地图聚焦本市分布点，根据物种来源显示 iNaturalist 分布范围或 GBIF 密度瓦片。曲线样本足够时提示常被记录的时段。
 
 ### 5.7 物候曲线与物候矩阵（P0/P1，`EmergenceChart`、`PhenologyMatrix`、`PhenologyView`）
 
-**物候曲线（已实现）**：`mode=detail` 近两年逐旬 36 点 / `mode=history` 全历史逐月 12 点；"仅研究级"开关；ECharts 面积折线，颜色取类群色；图下常驻口径说明与样本量（防止把观察热度误读为物候）。
+**曲线**按物种和城市独立取数。逐旬明细为上一自然年起的 36 个旬序，逐月历史为 12 个月序。显示来源、样本量和已知的有记录月份范围。历史模式在缺少可信直方图或选择仅研究级时使用本站月统计，明确提示原因。日历中的研究级开关只作用于曲线。
 
-**物候矩阵（已实现）**：Top 30 物种 × 12 月热力格（CSS Grid，单元格透明度 = 该月数 / 该行峰值），行头类群色点 + 名称，点击行进入物种详情；受类群/鉴定级别筛选影响、不受月份筛选影响。
+**矩阵**按全年总量选前 30、50 或 100 个物种。请求保留全局类群、鉴定级别和有图条件，移除月份及旬日期窗。表头和虚拟行共用网格和滚动区，名称列固定。点击行更新曲线和 URL 中的 `taxon`。
 
-**待开发**（`TODO(设计文档§5.7)`）：
-
-1. **列头排序**：点击月份列头按"该月占比"降序；新增"按峰值月排序"（把全年节奏排成对角线，直观呈现季节剧本）。
-2. **Top N 选择**：30 / 50 / 100（接口 `top` 参数已支持）。
-3. **虚拟滚动**：行数 > 200 时启用（`@vueuse/core` `useVirtualList`）。
-4. **导出 PNG**：`html-to-image` 或 canvas 重绘，供教师投屏（需评估引入依赖）。
+**PNG**与屏幕共用 `sortedMatrixRows` 的完整行序。默认按总量，点击月份按该月记录数降序，点击峰值按峰值月从早到晚排列。重复点击同一排序恢复默认。导出保留全部入选行，注明鉴定级别、已选类群、有图条件和按行归一化的含义。查询期间、失败、离线或无行时禁用导出。
 
 ### 5.8 城市总览（P0，`OverviewView`、`OverviewCards`、`TaxonDonut`）
 
-**已实现**：指标卡（总记录、研究级数、物种数、观察者数、本月新增）、类群构成环图（点击扇区 = 只看该类群）、本月新星列表（本月首次累计达到 ≥ 5 条 research 级记录的物种）、活跃观察者 Top 10、数据新鲜度（最新源站发布时间相对时间）、"仅研究级"切换。
+指标卡展示总记录、研究级数、物种数、观察者数和本月记录数。近 12 个月趋势含当月，空月补零。总览的「仅研究级」开关独立于地图筛选。类群环图可联动地图筛选。
 
-**待开发**（`TODO(设计文档§5.8)`）：
+本月新星按累计第 5 条研究级观察的日期判断，展示首次达标日期。另列活跃观察者前 10 名。页尾分别显示本站最近成功增量同步时间和源站最新发布时间，缺失时分别提示。
 
-1. **近 12 个月趋势迷你图**：需后端在 overview 增加 `monthly12: [{ month: 'YYYY-MM', count }]`（参考管理端 `SelectMonthlyDistribution`，加 city_id 条件）。
-2. **本月新星首次达标日期**：新星卡片已横向滚动展示；待补"x 月 x 日达标"——后端在新星查询中补 `reachedOn`（研究级第 5 条记录的 observed_on，用窗口函数 `ROW_NUMBER()` 求得）。
-3. 数字滚动入场动效（`@vueuse/motion`）。
+### 5.9 集邮缺口（P2，`GapsView`）
 
-### 5.9 集邮缺口（P2，`GapsView` 占位）
-
-规划实现：
-
-1. 后端新增 `GET /api/gaps?cityId=&iconic=`：采集端定期调用 iNat `/v1/taxa/{id}/wanted`（或 `species_counts` 对比周边区域）写入缓存表 `city_wanted_taxon`，接口只读缓存，不在请求链路直连源站；
-2. 前端列表：代表图 + 名称 + "周边已记录 N 次" + "去 iNaturalist 记录"外链；
-3. 按类群筛选，与图例联动；
-4. 空态文案鼓励"成为本城第一位记录者"。
+`GET /api/gaps?cityId=…&iconic=…` 读取 `city_wanted_taxon` 城市快照，最多返回 500 条。仅跟随城市和图例类群，展示代表图、名称、周边记录数及 iNaturalist 外链。无记录时显示引导。原文署名按纯文本呈现，协议未知与明确保留所有权利分开标注。
 
 ### 5.10 大图与举报（P0，`PhotoLightbox`、`ReportDialog`）
 
-**已实现**：大图（large 1024）+ 物种名、观察者、时间（按访客时区格式化）、鉴定级别、授权署名、坐标保护/受威胁提示（"位置经保护性模糊"）、"在地图上定位"、源站原文链接；举报对话框（原因 5 选 1、补充说明 ≤ 500、联系方式 ≤ 100；选"其他"必须填说明），每次打开生成 `Idempotency-Key`，后端业务校验文案直接提示。
-
-**待完善**：键盘左右切换同列表上一张/下一张；图片加载占位用方图模糊放大（LQIP）；举报成功后本地标记"已举报"避免重复。
+- 大图渐进加载，展示名称、观察者、时间、鉴定级别、授权署名、保护提示和源站链接。可定位到地图或进入物种详情。列表和照片墙支持用左右键切换，举报框打开或编辑文字时停用。
+- 详情返回 `Code=410` 时显示已下架或不存在，重置关联查询。其他失败可重试，加载和错误状态均可关闭。
+- 举报原因五选一，选「其他」须填说明。说明最多 500 字、联系方式最多 100 字。每次打开生成新的 `Idempotency-Key`，提交时固定观察 ID 和会话键，旧请求的迟到响应不能关闭新表单。
+- 公开版本切换或过期打断填写时，只在当前页面内按观察 ID 暂存草稿，再次打开同一记录可继续。主动取消不保存。成功后本地只记录已举报的观察 ID（`na.reported`，最多 500 条）。
 
 ### 5.11 地点搜索与城市切换（P0，`GeoSearchBox`、`CitySelect`、`CityLabelLayer`）
 
-**已实现**：输入防抖 300ms 调 `/geo/search`，结果分组（城市 / 省份 / 国家）显示层级与上级名称；选城市 → `city.setCity(slug)` 并 `fitBBox`；选省份/国家 → `flyTo(center)`（国家 zoom 4、省份 zoom 6）。城市切换器为可搜索下拉（英文界面显示英文名），后端未连接时旁边显示黄点提示"离线城市列表"。
+地点搜索输入防抖 300 ms 后请求 `/geo/search`。结果展示名称、层级及上级名称。选择已上线城市触发 `city.setCity(slug)` 并适配城市范围。其他地点有 bbox 时适配范围，否则按中心点定位。城市切换器支持搜索，超过 30 个城市时按国家分组。
 
 地图使用与下拉框相同的 `city.cities` 绘制带圆点的地名。标注跟随界面语言，按地图缩放与碰撞避让自动取舍，并优先显示及高亮当前城市。鼠标点击或触摸直接调用 `city.setCity(slug)`，更新城市范围、观察记录和 URL。再次点选当前城市会重新定位。城市标注随底图和主题样式恢复，后端不可用时显示内置城市。
 
-**待完善**：键盘上下选择与回车确认；最近搜索（localStorage 5 条）；搜索无结果时提示"暂未收录，欢迎反馈"；城市多于 30 个后下拉按国家分组（naive `NSelect` 的 `type: 'group'` 选项）。
+搜索框使用 `NAutoComplete`，支持键盘选择。空输入时显示本机最近搜索，无匹配时显示提示。初始城市优先级和离线重连见 §4.5。
 
 ---
 
@@ -400,9 +381,9 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 
 ### 6.1 通用约定
 
-- 响应：`{ Code, Message, Data }`，`Code = 0` 成功；业务失败 `Code = 1000`（`Message` 为可直接展示的中文文案）；前端 `ApiError.code`：-1 网络、< 600 HTTP、≥ 1000 业务。
+- 响应保留 `{ Code, Message, Data }`，`Code=0` 成功。观察详情不可用时可返回业务码 `410`。前端将网络失败、HTTP 失败及业务失败包装为 `ApiError`，根据场景提供重试或关闭。
 - 分页：`{ Pager: { PageIndex, PageSize, RecordCount, TotalPage }, DataList }`。
-- 枚举一律数字：数据源 1=iNat 2=GBIF；类群 1~14；鉴定级别 1=research 2=needs_id 3=casual；坐标保护 0/1/2；授权 0~8（8=PDM）；举报原因 0~4。
+- 数字代码用于数据源（1=iNat、2=GBIF）、类群（1~14）、鉴定级别（1=research、2=needs_id、3=casual）、坐标保护（0~2）、授权（0~8）和举报原因（0~4）。排序、物候模式、数据来源和回退原因使用字符串。
 - 日期：`observedOn` 为观察者本地日期 `YYYY-MM-DD`；时刻类（`observedAt`、`newestSourceCreatedAt`）为 ISO 8601 UTC（带 `Z`）。
 - 请求头：`Accept-Language`（zh-CN / en-US）、`X-Timezone`（IANA）、POST 带 `Idempotency-Key`。
 - 数组参数逗号分隔，非法值静默忽略。
@@ -411,36 +392,39 @@ URL 参数（`useUrlSync.ts`，`router.replace` 不产生历史）：`city=beiji
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
-| `cityId` | int | 城市 id |
-| `bbox` | `"w,s,e,n"` | 视野矩形（不支持跨日界线） |
+| `cityId` | int | 已选城市，全球探索列表省略 |
+| `bbox` | `w,s,e,n` | 视野矩形，西界大于东界时跨日界线 |
 | `iconic` | `"1,6,9"` | 类群代码 1~14 |
 | `monthFrom` / `monthTo` | 1~12 | 月份区间；`from > to` 表示跨年（11~2）；1~12 视为不筛选 |
 | `quality` | `"1,2"` | 鉴定级别，缺省 `1,2` |
 | `d1` / `d2` | `YYYY-MM-DD` | 观察日期窗（含两端） |
 | `taxonId` | string | 限定物种 |
+| `photoOnly` | boolean | 默认 `false`。设为 `true` 时只取中图地址非空的观察，适用于点位、列表、榜单、物候矩阵 |
 
 ### 6.3 端点
 
 | 方法 | 路径 | 额外参数 | 返回 `Data` | 服务端缓存 |
 |---|---|---|---|---|
 | GET | `/geo/cities` | — | `CityItem[]` | 10 分钟 |
+| GET | `/geo/public-state` | — | `PublicState`，见 §4.5 | HTTP `no-store`，每次读取公开版本，默认城市与时限配置缓存 10 秒 |
 | GET | `/geo/search` | `keyword`、`limit`(12, ≤30) | `GeoSearchItem[]` | — |
-| GET | `/observation/points` | 筛选 + `limit`(8000, ≤10000) | `ObservationPointResult` | 5 分钟 |
-| GET | `/observation/list` | 筛选 + `pageIndex`、`pageSize`(24, ≤60)、`photoOnly`(false)。全球视角只传 bbox 与记录筛选条件 | `PageData<ObservationCard>` | — |
-| GET | `/observation/{id}` | — | `ObservationDetail` | — |
+| GET | `/observation/points` | 筛选 + `limit`（8,000，≤10,000） | `ObservationPointResult` | 无 bbox 时 5 分钟，按视野补查不缓存 |
+| GET | `/observation/list` | 筛选 + `pageIndex`、`pageSize`（默认 24，主站传 30，≤60） | `PageData<ObservationCard>` | — |
+| GET | `/observation/{id}` | — | `ObservationDetail`，下线或不存在时 `Code=410` | — |
 | GET | `/species/rank` | 筛选 + `order`(record/observer/rare)、`keyword`、`pageIndex`、`pageSize`(30, ≤100) | `PageData<SpeciesRankItem>` | 5 分钟 |
 | GET | `/species/{id}` | `cityId` | `SpeciesDetail` | 5 分钟 |
-| GET | `/species/{id}/emergence` | `cityId`、`mode`(detail/history)、`researchOnly` | `EmergenceResult` | 10 分钟 |
+| GET | `/species/{id}/emergence` | `cityId`、`mode`(detail/history)、`researchOnly` | `EmergenceResult` 带 `dataSource`（inatHistogram/local），可空的 `coverageFrom`、`coverageTo`（YYYY-MM）及 `fallbackReason`（researchOnly/noHistory） | 10 分钟 |
 | GET | `/species/{id}/similar` | `cityId` | `SpeciesRankItem[]` | 10 分钟 |
 | GET | `/taxon/{id}/ancestors` | — | `TaxonAncestor[]` | 10 分钟 |
-| GET | `/gaps` | `cityId`、`iconic` | `WantedTaxonItem[]` | 10 分钟 |
-| GET | `/phenology/matrix` | 筛选（忽略月份）+ `top`(30, 5~100) | `PhenologyMatrix` | 10 分钟 |
+| GET | `/gaps` | `cityId`、`iconic` | `WantedTaxonItem[]` 含可空的 `photoAttribution` 原文和 `photoLicense`，0 为保留所有权利，null 为未知 | 10 分钟 |
+| GET | `/phenology/matrix` | 筛选 + `top`（30，5~100）。服务端忽略月份，主站同时移除日期窗 | `PhenologyMatrix` | 10 分钟 |
 | GET | `/stats/overview` | `cityId`、`researchOnly` | `CityOverview` | 10 分钟 |
 | POST | `/report` | JSON `ReportInput` + `Idempotency-Key` | 举报 id（string） | — |
 
 ### 6.4 数据结构
 
 ```ts
+PublicState     { version: string, hiddenObservationCacheTtlSeconds: number, defaultCityId: number }
 CityItem        { id, name, nameEn, slug, countryId, countryName, provinceName, bbox: [swLng, swLat, neLng, neLat], center: [lng, lat] }
 GeoSearchItem   { level: 'country'|'province'|'city', id, name, nameEn, parentName, center, bbox|null, slug|null }
 ObservationPoint{ id, lng, lat, iconicTaxon, qualityGrade, taxonId, name, photoSquareUrl, license, observedOn }
@@ -455,21 +439,25 @@ SpeciesRankItem { taxonId, scientificName, commonNameCn, commonNameEn, iconicTax
                   recordCount, observerCount, photoSquareUrl, photoMediumUrl, photoLicense?, photoUserLogin?, lastObservedOn, reachedOn? }
 TaxonInfo       { taxonId, source, sourceTaxonId, rank, scientificName, commonNameCn, commonNameEn, iconicTaxon, threatened, ancestry }
 TaxonAncestor   { taxonId, rank: 0..11, scientificName, commonNameCn, commonNameEn }
-WantedTaxonItem { sourceTaxonId, rank, scientificName, commonNameCn, commonNameEn, iconicTaxon, nearbyCount, photoSquareUrl, photoMediumUrl, photoLicense? }
+WantedTaxonItem { sourceTaxonId, rank, scientificName, commonNameCn, commonNameEn, iconicTaxon,
+                  nearbyCount, photoSquareUrl, photoMediumUrl, photoAttribution?: string|null, photoLicense?: number|null }
 SpeciesDetail   { taxon, recordCount, observerCount, firstObservedOn, lastObservedOn, photos: ObservationCard[], points: ObservationPoint[] }
-EmergenceResult { mode, unit: 'tenDay'|'month', sampleSize, series: [{ index, recordCount, researchCount }] }
+EmergenceResult { mode: 'detail'|'history', unit: 'tenDay'|'month', dataSource: 'inatHistogram'|'local',
+                  coverageFrom?: string|null, coverageTo?: string|null, fallbackReason?: 'researchOnly'|'noHistory'|null,
+                  sampleSize, series: [{ index, recordCount, researchCount }] }
 PhenologyMatrix { rows: [{ taxonId, scientificName, commonNameCn, iconicTaxon, total, counts: number[12] }] }
 CityOverview    { cityId, cityName, totalObservation, researchCount, speciesCount, observerCount, monthObservation,
                   monthly12?: [{ month: 'YYYY-MM', count }], iconicDistribution: [{ iconicTaxon, count }],
-                  risingStars: SpeciesRankItem[], topObservers: [{ userLogin, count }], newestSourceCreatedAt }
+                  risingStars: SpeciesRankItem[], topObservers: [{ userLogin, count }], newestSourceCreatedAt, lastSuccessfulSyncAt }
 ```
 
 ### 6.5 后端实现要点（`Rampage.NaturalistAtlas.WebApi`）
 
 - 分层：`InternalApi/*ApiController` → BLL `IAtlas*Service`（`AtlasGeoService`、`AtlasObservationService`、`AtlasSpeciesService`、`AtlasStatsService`）→ DAL（`ObservationDao.Public.cs`、`CityDao`、`TaxonDao`、`EmergenceStatDao`、`EmergenceHistoryDao`）。
-- 筛选 SQL 统一由 `DAL/Implementations/AtlasFilterSql.cs` 构建：恒含 `status = 0`；类群/鉴定级别为已校验 short 内联 IN 列表；其余参数化；跨年月份用 `EXTRACT(MONTH …) >= from OR <= to`。
+- `AtlasFilterSql` 要求 `status = 0 AND geoprivacy <> 2`。`photoOnly=true` 追加 `photo_medium_url <> ''`。跨年月份和跨日界线经度分别使用两段范围的并集。
+- 数据库在观察状态、坐标隐私或已模糊位置发生相关变更的事务中更新 `atlas_visibility.generation`。点位、物种榜与详情、相似物种、物候和总览的服务端缓存键带公开版本，旧版本不会被其他 API 实例继续命中。
 - 城市 center = bbox 中点；源站链接：iNat `https://www.inaturalist.org/observations/{id}`、GBIF `https://www.gbif.org/occurrence/{id}`。
-- 物候 detail 优先 `emergence_stat`（近两年），为空则按 `(月-1)×3 + LEAST(2,(日-1)/10) + 1` 实时聚合；history 优先 `emergence_history`，为空或 researchOnly 时按月实时聚合。
+- 逐旬明细先查 `emergence_stat`，无结果则聚合上一年 1 月起的本站记录。历史逐月优先使用核对过来源的 iNaturalist 直方图。缺少可用历史时返回 `local` 和 `noHistory`，选择仅研究级时返回 `local` 和 `researchOnly`。`coverageFrom` 与 `coverageTo` 表示有记录的首末月份，未知时可空。
 - 本月新星：研究级累计在本月 1 日前 < 5 且当前 ≥ 5（口径固定研究级，不受开关影响）。
 - 举报：校验原因、长度、观察存在且正常；`SnowflakeTool.NextIdString()` 主键；空说明/联系方式存空串。
 
@@ -481,30 +469,25 @@ CityOverview    { cityId, cityName, totalObservation, researchCount, speciesCoun
 
 | 断点 | 宽度 | 布局 |
 |---|---|---|
-| phone | < 640px | 底部抽屉；TopBar 折叠导航为菜单；图例仅字形；时间滑块单行 |
-| tablet | 640~1023px | 底部抽屉（中档更高）；图例完整 |
+| phone | < 640px | 底部抽屉含五个导航入口，图例使用短标，工具组换行 |
+| tablet | 640~1023px | 底部抽屉含同一组导航，图例显示名称 |
 | desktop | ≥ 1024px | 左侧 420px 侧栏（可收起）；MapHud 四角完整 |
 
 `useResponsive()` 提供 `isDesktop` / `isPhone`，布局组件据此切换 SidePanel / MobileSheet。
 
 ### 7.2 移动端底部抽屉（`MobileSheet`）
 
-**已实现**：三档 `peek`（18dvh，露出导航标签栏与标题）/ `half`（50dvh）/ `full`（88dvh）；拖拽把手（Pointer Events + `setPointerCapture`）实时改高度，松手就近吸附；点击导航标签时从 `peek` 展开到 `half`；抽屉顶部内置地点搜索与移动端导航。
+抽屉有 `peek`（18dvh）、`half`（50dvh）和 `full`（88dvh）三档。容器固定为最高档高度，使用 `translateY` 移动。顶部五个标签支持横向滚动，触控目标至少 44px，轻触标签从 `peek` 展开至 `half`。搜索框位于标签栏下方。
 
-**待开发**（`TODO(设计文档§7.2)`）：
-
-1. 惯性拖拽与速度判定：`pointermove` 记录最近 100ms 位移计算速度，|v| > 0.5px/ms 时按方向跳档，否则就近吸附；
-2. 抽屉内容滚动到顶部时继续下拉才拖动抽屉（`overscroll-behavior: contain`）；
-3. 打开大图时自动收到 `peek`、关闭后恢复原档位；
-4. 动画改用 `transform: translateY` + `--ease-out`（避免改 height 触发重排）。
+拖动把手或内容滚到顶部继续下拉时，依据最近 100 ms 位移估算速度。松手时速度绝对值超过 0.5 px/ms 则按方向切换一档，否则就近吸附。大图打开时收到 `peek`，关闭后恢复之前的档位。
 
 ### 7.3 无障碍
 
 - 对比度：三套主题正文 ≥ 4.5:1、次级文字 ≥ 3:1（令牌已按此取色，新增色须复核）。
-- 所有图标按钮带 `aria-label`（i18n）；图例芯片为 `role="checkbox"` + `aria-checked`。
+- 交互式类群图例使用 `button`、本地化 `aria-label` 和 `aria-pressed`。列表、详情和卡片中的分类标识使用静态元素，避免链接内再嵌按钮。英文短标使用名称前两个字母，未知类群显示 `?`。
 - 键盘：Tab 顺序 TopBar → HUD → 面板；地图可用方向键平移、+/- 缩放（MapLibre 内置）；大图 Esc 关闭。
 - `prefers-reduced-motion`：关闭呼吸光晕、相机飞行改瞬移、卡片入场动效跳过。
-- 照片 `alt` = 物种名 + 观察者。
+- 物种照片以物种名作为替代文本，作者和协议由独立署名展示。装饰性头图可使用空替代文本。
 
 ---
 
@@ -520,15 +503,14 @@ CityOverview    { cityId, cityName, totalObservation, researchCount, speciesCoun
 
 ## 九、测试策略
 
-| 层 | 工具（建议引入） | 覆盖 |
+| 层 | 工具 | 覆盖 |
 |---|---|---|
-| 单元 | Vitest | `utils/format.ts`、`useUrlSync` 解析、`GlobalTileLayer` 月份展开（跨年）、`taxonPalette`、`http.ts` camelCase 转换 |
-| 组件 | Vitest + @vue/test-utils | TaxonLegendFilter 多选/solo、TimeSlider 跨年区间、ReportDialog 校验与幂等键 |
-| 契约 | 后端集成测试 | 每个端点的 JSON 字段名与 `types.ts` 一致（快照） |
-| E2E | Playwright | 首屏地图加载 ≤ 2s、筛选联动、城市切换、2D/2.5D/3D 切换、主题切换后图层恢复、移动端抽屉 |
-| 视觉 | Playwright 截图对比 | 三套主题 × 探索/总览/物种详情 |
+| 单元 | Vitest | 城市选择与重连、URL 恢复、公开版本和到期、视野边界、跨年与跨日界线、筛选查询 |
+| 组件 | Vitest + @vue/test-utils | 大图与举报会话、榜单与署名、物候排序与导出、历史回退说明 |
+| 浏览器 | [无头 Chrome 回归脚本](../../scripts/test-atlas-web.mjs) | 模拟 API 下验证二次视野补查、照片筛选、自动撤下、榜单历史、英文手机导航、矩阵对齐和 PNG 绘制顺序 |
+| 数据库 | [隔离 PostgreSQL 测试](../../scripts/test-atlas-db.ps1) | 公开可见性与数据库读写。执行条件见[升级与验证](../DeploymentDocuments/Atlas-Upgrade-And-Verification.md) |
 
-手工回归清单：主题 × 底图 × 视图模式 全组合下自有图层不丢失；离线模式（停后端）界面可用；中英文切换无遗漏文案。
+手工检查三套主题、不同底图与视图模式下的图层恢复，断网超期后的撤下及重连，中英文切换和窄屏滚动。浏览器回归使用独立临时配置、模拟接口、本机 5197 端口和 Chrome（路径可用 `CHROME_PATH` 指定）。它检查 PNG 绘制内容并阻止实际下载。
 
 ---
 
@@ -550,9 +532,10 @@ CityOverview    { cityId, cityName, totalObservation, researchCount, speciesCoun
 | 12 | 总览趋势迷你图 + 新星横滑（含后端字段） | §5.8 | P1 | 1.5d | ✅ 已完成 |
 | 13 | 稀缺物种榜 + 导出（含后端分支） | §5.5 | P1 | 1d | ✅ 已完成 |
 | 14 | 分类阶元面包屑（含后端接口） | §5.6 | P1 | 1d | ✅ 已完成 |
-| 15 | 单元/组件测试基建（Vitest 14 文件 82 用例；Playwright 后续） | §9 | P1 | 2d | ✅ 已完成 |
+| 15 | Vitest 单元与组件测试、无头 Chrome 交互回归 | §9 | P1 | 2d | ✅ 已完成 |
 | 16 | 集邮缺口（含采集缓存表与接口） | §5.9 | P2 | 3d | ✅ 已完成 |
 | 17 | 矩阵导出 PNG、相似物种推荐 | §5.6/§5.7 | P2 | 2d | ✅ 已完成 |
+| 18 | 公开版本复核、目录重连、视野补查、照片筛选、榜单链接与来源标注 | §4.5、§5、§6 | P0 | — | ✅ 已完成 |
 
 ---
 
@@ -560,7 +543,7 @@ CityOverview    { cityId, cityName, totalObservation, researchCount, speciesCoun
 
 1. 天地图 key 配置并在署名补当年审图号；中国大陆访客默认天地图底图。
 2. `VITE_API_BASE_URL` 指向生产域名，后端 CORS 白名单加入生产前端域名。
-3. 所有照片位置带授权署名；受威胁物种提示文案复核。
+3. 核对地图微标、详情和代表图署名，区分授权未知与保留所有权利。检查私密记录不可见、受保护坐标提示，以及后台处置后活动页面和恢复可见页面的撤下行为。
 4. 三主题对比度复核；`prefers-reduced-motion` 验证。
 5. 首屏性能（Lighthouse 移动端 Performance ≥ 80）、点位接口 P95 ≤ 500ms。
 6. 源站瓦片失败降级验证（断网 iNat / GBIF 域名）。

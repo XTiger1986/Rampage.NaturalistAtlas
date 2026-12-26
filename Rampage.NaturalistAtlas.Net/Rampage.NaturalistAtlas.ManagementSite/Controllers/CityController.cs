@@ -60,6 +60,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
         [PermissionAction(Title = "添加城市", Type = PermissionActionType.Page, Resource = "CityManagement")]
         public IActionResult City_Add()
         {
+            ViewBag.ProvinceList = ProvinceService.GetCityProvinceOptions(null);
             ViewBag.CountryList = CountryService.GetCountryPageList(new CountryAdminFilter(), new PagerInfo { PageIndex = 1, PageSize = 300 });
             return VW("City_Edit", new City());
         }
@@ -78,15 +79,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Controllers
                 throw new SuperHttpException("指定的城市不存在");
             }
             ViewBag.CountryList = CountryService.GetCountryPageList(new CountryAdminFilter(), new PagerInfo { PageIndex = 1, PageSize = 300 });
-            // 已指向省份时回传其档案：省份若处于停用态不在级联列表里，须额外补一个回显项，
-            // 否则下拉显示"不设置"、保存时静默丢掉省市关联
-            // Echo the pointed-to province profile: a disabled province is absent from the cascade
-            // list, and without an extra echo option the select shows "none" and saving silently
-            // drops the province association
-            if (item.ProvinceId.HasValue)
-            {
-                ViewBag.CurrentProvince = ProvinceService.GetProvince(item.ProvinceId.Value);
-            }
+            ViewBag.ProvinceList = ProvinceService.GetCityProvinceOptions(item.ProvinceId);
             return VW(item);
         }
 

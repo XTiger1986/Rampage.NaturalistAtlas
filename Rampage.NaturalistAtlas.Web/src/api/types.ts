@@ -43,6 +43,13 @@ export interface PageData<T> {
 
 // ---------------------------------------------------------------- 地理 / Geography
 
+/** 公开内容版本与最长复核间隔 / Public visibility state and maximum verification age */
+export interface PublicState {
+  version: string
+  hiddenObservationCacheTtlSeconds: number
+  defaultCityId: number
+}
+
 /** 城市（GET /api/geo/cities） / City (GET /api/geo/cities) */
 export interface CityItem {
   id: number
@@ -81,6 +88,7 @@ export interface GeoSearchItem {
 
 /** 观察组合筛选（observation/list、observation/points、species/rank 等共用） / Shared observation filter (used by observation/list, observation/points, species/rank, etc.) */
 export interface ObservationQuery {
+  photoOnly?: boolean
   cityId?: number
   /** "w,s,e,n" */
   bbox?: string
@@ -231,9 +239,11 @@ export interface WantedTaxonItem {
   iconicTaxon: IconicTaxonCode
   /** 周边记录次数（源站口径，可为 0） / Nearby record count (source-site scope, may be 0) */
   nearbyCount: number
+  /** 数据源给出的原文署名 / Attribution supplied by the source */
+  photoAttribution?: string | null
   photoSquareUrl: string | null
   photoMediumUrl: string | null
-  /** 代表图授权协议（源站 wanted 照片无作者名，仅协议） / Cover photo license (source-site wanted photos carry no author, license only) */
+  /** 代表图协议，未知为 null，已确认保留所有权利为 0。 */
   photoLicense?: LicenseCode | null
 }
 
@@ -265,6 +275,10 @@ export interface EmergencePoint {
 /** 物候曲线（GET /api/species/{id}/emergence） / Emergence curve (GET /api/species/{id}/emergence) */
 export interface EmergenceResult {
   mode: EmergenceMode
+  dataSource: 'inatHistogram' | 'local'
+  coverageFrom?: string | null
+  coverageTo?: string | null
+  fallbackReason?: 'researchOnly' | 'noHistory' | null
   /** 粒度：tenDay = 逐旬，month = 逐月 / Granularity: tenDay = by ten-day period, month = monthly */
   unit: 'tenDay' | 'month'
   /** 样本量（总记录数，页面须注明） / Sample size (total records; pages must disclose it) */
@@ -327,4 +341,5 @@ export interface CityOverview {
   topObservers: ObserverCount[]
   /** 最新一条观察的源站发布时间（ISO 8601） / Source-site publish time of the newest observation (ISO 8601) */
   newestSourceCreatedAt: string | null
+  lastSuccessfulSyncAt: string | null
 }

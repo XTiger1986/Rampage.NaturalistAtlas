@@ -94,6 +94,7 @@
   "SyncLogStatus.Success": "Success",
   "SyncLogStatus.Failed": "Failed",
   "SyncLogStatus.CircuitSkipped": "Circuit Skipped",
+  "SyncLogStatus.Superseded": "Superseded",
   "IconicTaxon.Reptiles": "Reptiles",
   "AtlasLicense.Pdm": "PDM (Public Domain Mark)",
   "RecordBasis.HumanObservation": "Human Observation",

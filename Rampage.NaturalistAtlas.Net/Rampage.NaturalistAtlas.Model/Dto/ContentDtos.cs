@@ -57,6 +57,9 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// <summary>观察者公开昵称 / Observer public login</summary>
         public string? UserLogin { get; set; }
 
+        /// <summary>来源内稳定身份，空值表示不可按作者处置。</summary>
+        public string? SourceUserId { get; set; }
+
         /// <summary>状态 / Status</summary>
         public ObservationStatus Status { get; set; }
 
@@ -150,7 +153,8 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// <summary>
         /// 处理动作：true=隐藏观察，false=驳回 / Action: true=hide the observation, false=reject
         /// </summary>
-        public bool Hide { get; set; }
+        [Required]
+        public bool? Hide { get; set; }
 
         /// <summary>
         /// 处理备注（可选） / Handler remark (optional)
@@ -175,20 +179,32 @@ namespace Rampage.NaturalistAtlas.Model.Dto
         /// 目标状态（0=正常恢复，1=隐藏） / Target status (0=restore, 1=hide)
         /// </summary>
         [Required]
-        public ObservationStatus Status { get; set; }
+        public ObservationStatus? Status { get; set; }
     }
 
-    /// <summary>
-    /// 按作者隐藏输入（api/observation/hide-by-author）：将该观察者名下全部正常观察置为隐藏
-    /// Hide-by-author input: hides all normal observations of the given observer login
-    /// </summary>
+    /// <summary>实际执行必须关联本人预览并确认来源账号 ID。</summary>
     public class HideByAuthorInput
     {
-        /// <summary>
-        /// 观察者公开昵称 / Observer public login
-        /// </summary>
         [NotWhiteSpaceString]
-        [StringLength(Min = 1, Max = 100)]
-        public string UserLogin { get; set; } = default!;
+        public string BatchId { get; set; } = string.Empty;
+
+        [NotWhiteSpaceString]
+        public string SourceUserId { get; set; } = string.Empty;
+    }
+
+    /// <summary>批量处置预览及撤销列表。成员明细留在业务库。</summary>
+    public class AuthorHideBatchDto
+    {
+        public string BatchId { get; set; } = string.Empty;
+        public AtlasSource Source { get; set; }
+        /// <summary>空值代表本页明确勾选的 ID，不能按作者扩展。</summary>
+        public string? SourceUserId { get; set; }
+        /// <summary>仅限作者批次，空值表示该来源账号的全站观察。</summary>
+        public int? ScopeCityId { get; set; }
+        public string UserLogin { get; set; } = string.Empty;
+        public int CityCount { get; set; }
+        public int ObservationCount { get; set; }
+        public string? SampleObservations { get; set; }
+        public DateTime? AppliedTime { get; set; }
     }
 }

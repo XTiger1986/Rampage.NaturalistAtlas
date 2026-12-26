@@ -16,7 +16,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
     /// City admin API: save / status / delete
     /// </summary>
     [Route("api/city")]
-    public class CityApiController : NaturalistAtlasManagementApiController
+    public class CityApiController : GeoAdminApiController
     {
         [Auto]
         protected ICityService CityService = default!;
@@ -31,7 +31,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("save")]
         public R QuerySaveCity([FromForm][ValidAttribute] CityInput input)
         {
-            return Execute(() => CityService.SaveCity(input));
+            return ExecuteGeoChange(() => CityService.SaveCity(input));
         }
 
         /// <summary>
@@ -43,7 +43,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpPost("status")]
         public R QueryCityStatus([FromForm][ValidAttribute] CityStatusInput input)
         {
-            return Execute(() => CityService.UpdateCityStatus(input.Id, input.Status));
+            return ExecuteGeoChange(() => CityService.UpdateCityStatus(input.Id, input.Status));
         }
 
         /// <summary>
@@ -55,7 +55,7 @@ namespace Rampage.NaturalistAtlas.ManagementSite.InternalApi
         [HttpDelete("delete/{cityId}")]
         public R QueryDeleteCity(int cityId)
         {
-            return Execute(() => CityService.DeleteCity(cityId));
+            return ExecuteGeoChange(() => CityService.DeleteCity(cityId));
         }
     }
 }

@@ -48,12 +48,22 @@ namespace Rampage.NaturalistAtlas.BLL
         /// <returns>操作结果 / Result</returns>
         R UpdateObservationStatus(string observationId, ObservationStatus status);
 
-        /// <summary>
-        /// 按作者隐藏：将该观察者名下全部正常观察置为隐藏（产品文档 §十一 内容安全运营手段）
-        /// Hide by author: hides every normal observation of the given observer (product doc §11 content-safety tool)
-        /// </summary>
-        /// <param name="userLogin">观察者公开昵称 / Observer public login</param>
-        /// <returns>操作结果（Data 为受影响行数） / Result (Data carries the affected row count)</returns>
-        R UpdateObservationsHiddenByAuthor(string userLogin);
+        /// <summary>从指定观察确定来源与作者，生成当前管理员可提交的成员快照。</summary>
+        R PreviewAuthorHide(string observationId, string scope, int adminId);
+
+        /// <summary>预览本页明确勾选的观察，仅支持同一来源。</summary>
+        R PreviewSelectedHide(string[] observationIds, int adminId);
+
+        /// <summary>应用本人刚预览并已确认的隐藏批次。</summary>
+        R ApplyAuthorHide(HideByAuthorInput input, int adminId);
+
+        /// <summary>核对本人的预览和原始勾选列表后执行。</summary>
+        R ApplySelectedHide(string batchId, string[] observationIds, int adminId);
+
+        /// <summary>本人仍可撤销的批次。</summary>
+        List<AuthorHideBatchDto> GetActiveAuthorHides(int adminId);
+
+        /// <summary>仅恢复仍由该批次隐藏的记录。</summary>
+        R UndoAuthorHide(string batchId, int adminId);
     }
 }

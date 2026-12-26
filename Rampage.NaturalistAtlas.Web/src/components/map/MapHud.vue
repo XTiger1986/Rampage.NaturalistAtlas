@@ -32,7 +32,7 @@ const filter = useFilterStore()
 const city = useCityStore()
 
 // 与 MapCanvas 使用同一 queryKey，vue-query 自动去重，不会重复请求 / Shares the queryKey with MapCanvas, so vue-query dedupes — no duplicate request
-const { data: pointResult } = useObservationPoints(() => filter.query)
+const { data: pointResult, scoped, failed, retry } = useObservationPoints(() => filter.query)
 
 /** HUD 左边界（桌面面板展开时让位） / HUD left edge (yields when the desktop panel is open) */
 const leftOffset = computed(() => (isDesktop.value && ui.panelOpen ? 'calc(var(--panel-w) + 24px)' : '12px'))
@@ -77,12 +77,23 @@ const leftOffset = computed(() => (isDesktop.value && ui.panelOpen ? 'calc(var(-
           {{ t('map.globalDegraded') }}
         </div>
       </Transition>
+      <p
+        v-if="mapView.inGlobalView && mapView.overlays.global && !mapView.globalDegraded"
+        class="glass-panel max-w-lg px-3 py-1.5 text-center text-xs text-ink-2"
+      >
+        {{ t(mapView.globalProvider === 'gbif' ? 'map.gbifScope' :
+          filter.unit === 'tenDay' && !filter.isFullTenDay ? 'map.inatMonthScope' : 'map.inatScope') }}
+      </p>
+      <button v-if="failed && !mapView.inGlobalView" type="button"
+        class="glass-panel pointer-events-auto px-3 py-1.5 text-xs text-warn" @click="retry()">
+        {{ t('map.pointsFailed') }} · {{ t('common.retry') }}
+      </button>
       <Transition name="fade">
         <div
           v-if="pointResult?.truncated && !mapView.inGlobalView"
           class="glass-panel px-3 py-1.5 text-xs text-warn"
         >
-          {{ t('map.truncated', { n: pointResult.points.length, total: formatNumber(pointResult.total) }) }}
+          {{ t(scoped ? 'map.viewportTruncated' : 'map.truncated', { n: formatNumber(pointResult.points.length), total: formatNumber(pointResult.total) }) }}
         </div>
       </Transition>
     </div>

@@ -62,6 +62,12 @@ namespace Rampage.NaturalistAtlas.Model.Po
         [FieldMapping(ColumnName = "photo_license")]
         public short PhotoLicense { get; set; }
 
+        [FieldMapping(ColumnName = "photo_license_known")]
+        public bool PhotoLicenseKnown { get; set; }
+
+        [FieldMapping(ColumnName = "photo_attribution")]
+        public string? PhotoAttribution { get; set; }
+
         /// <summary>创建时间(UTC)</summary>
         [FieldMapping(ColumnName = "create_time")]
         public DateTime CreateTime { get; set; }

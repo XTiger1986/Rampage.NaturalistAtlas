@@ -6,6 +6,8 @@
     LocalizationModule gl = viewInfo.GlobalLanguage;
     SyncLog data = Model!;
     string? CityName = ViewBag.CityName;
+    string returnQuery = Context.Request.Query["returnQuery"].ToString();
+    string listUrl = Url.Content("~/Sync/Log_List") + (returnQuery.StartsWith('?') ? returnQuery : "");
     ViewBag.PageTitle = $"同步日志 - {data.Task}";
 }
 
@@ -16,7 +18,7 @@
 <div class="sp-page-head">
     <partial name="~/Views/Shared/_BreadCrumb.cshtml" />
     <div class="sp-page-actions">
-        <a class="btn btn-outline-secondary" href="~/Sync/Log_List"><i class="fa-solid fa-arrow-left me-1"></i>返回列表</a>
+        <a class="btn btn-outline-secondary" href="@listUrl"><i class="fa-solid fa-arrow-left me-1"></i>返回列表</a>
     </div>
 </div>
 
@@ -42,7 +44,7 @@
     <div class="col-6 col-md-2">
         <div class="sp-stat">
             <div class="sp-stat__num">@data.FailCount.ToString("N0")</div>
-            <div class="sp-stat__label">失败</div>
+            <div class="sp-stat__label">写入失败条数</div>
         </div>
     </div>
     <div class="col-6 col-md-2">
@@ -59,6 +61,14 @@
     </div>
 </div>
 
+<div class="sp-panel mb-3">
+    <div class="sp-panel__bd">
+        <p>请求失败（含重试） <strong>@data.RequestFailCount</strong> 次　等待来源锁 @data.LockWaitMs ms　限速和退避 @data.RateWaitMs ms</p>
+        <p>观察记录返回 @data.ReturnedCount 条　过滤 @data.FilteredCount 条　页内重复 @data.DuplicateCount 条　未变化 @data.UnchangedCount 条</p>
+        <p class="mb-0">已提交 @data.PageCount 页　平均耗时 @(data.PageCount > 0 ? $"{(double)data.PageElapsedMs / data.PageCount:N0} ms" : "—")　<span class="text-muted">旧日志和非观察任务可能没有页面统计。</span></p>
+    </div>
+</div>
+
 <div class="sp-panel">
     <div class="sp-panel__hd">
         <h2 class="sp-panel__title"><i class="fa-solid fa-scroll me-2"></i>运行详情</h2>
@@ -66,18 +76,18 @@
     <div class="sp-panel__bd">
         <div class="row mb-2">
             <label class="col-sm-3 col-form-label">来源 / 城市</label>
-            <div class="col-sm-9"><p class="form-control-plaintext">@EnumReader.GetText(data.Source) · @(CityName ?? data.CityId.ToString())</p></div>
+            <div class="col-sm-9"><p class="form-control-plaintext">@EnumReader.GetText(data.Source) · @(data.CityId == 0 ? "全局任务" : CityName ?? data.CityId.ToString())</p></div>
         </div>
         <div class="row mb-2">
             <label class="col-sm-3 col-form-label">任务类型</label>
             <div class="col-sm-9"><p class="form-control-plaintext sp-mono">@(data.Task ?? "-")</p></div>
         </div>
         <div class="row mb-2">
-            <label class="col-sm-3 col-form-label">开始时间（UTC）</label>
+            <label class="col-sm-3 col-form-label">开始时间（本地）</label>
             <div class="col-sm-9"><p class="form-control-plaintext">@DateTimeTool.UtcToLocal(data.StartTime, ctz).ToCommonString()</p></div>
         </div>
         <div class="row mb-2">
-            <label class="col-sm-3 col-form-label">结束时间（UTC）</label>
+            <label class="col-sm-3 col-form-label">结束时间（本地）</label>
             <div class="col-sm-9"><p class="form-control-plaintext">@(data.EndTime.HasValue ? DateTimeTool.UtcToLocal(data.EndTime.Value, ctz).ToCommonString() : "运行中")</p></div>
         </div>
         <div class="row mb-2">

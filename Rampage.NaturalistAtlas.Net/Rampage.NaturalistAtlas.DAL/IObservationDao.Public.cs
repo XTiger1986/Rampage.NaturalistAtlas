@@ -11,6 +11,12 @@ namespace Rampage.NaturalistAtlas.DAL
     /// </summary>
     public partial interface IObservationDao
     {
+        long GetVisibilityGeneration();
+
+        int WithdrawSourceObservations(Model.Enums.AtlasSource source, List<string> ids, string reason);
+
+        void UpdateObscuredLocation(string id, decimal longitude, decimal latitude);
+
         /// <summary>
         /// 地图点位（按观察日期新→旧，最多 limit 条）/ Map points, newest first, at most limit rows
         /// </summary>

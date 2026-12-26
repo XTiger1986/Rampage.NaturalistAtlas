@@ -15,6 +15,12 @@ namespace Rampage.NaturalistAtlas.BLL
     /// </summary>
     public interface IAtlasCollectionService : ISuperService<SyncLog, ISyncLogDao>
     {
+        /// <summary>批量剔除已经完成的回补，尚无游标的城市保留。</summary>
+        List<int> GetPendingBackfillCityIds(AtlasSource source, List<int> cityIds);
+
+        /// <summary>统一收尾已中断的运行日志，跳过本进程仍在执行和排队的任务。</summary>
+        int UpdateInterruptedRuns();
+
         /// <summary>
         /// 增量同步（每小时：iNat 按 updated_since 水位，GBIF 滚动 eventDate 窗）
         /// Incremental sync (hourly: iNat by the updated_since watermark; GBIF by a rolling eventDate window)

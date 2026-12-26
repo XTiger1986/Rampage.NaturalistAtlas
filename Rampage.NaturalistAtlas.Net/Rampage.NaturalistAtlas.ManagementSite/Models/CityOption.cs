@@ -11,6 +11,8 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Models
         /// </summary>
         public int Id { get; set; }
 
+        public bool Enabled { get; set; }
+
         /// <summary>
         /// 展示名：城市（国家） / Display label: city (country)
         /// </summary>

@@ -33,6 +33,7 @@ export const useFilterStore = defineStore('filter', () => {
   const tenDayRange = ref<[number, number]>([1, 36])
   /** 鉴定级别（默认 research + needs_id，产品文档 §4.3 默认口径） / Quality grades (default research + needs_id per product doc §4.3) */
   const quality = ref<number[]>([1, 2])
+  const photoOnly = ref(false)
 
   /** 是否为全年（未做月份筛选） / Whether full year (no month filtering) */
   const isFullYear = computed(() => monthRange.value[0] === 1 && monthRange.value[1] === 12)
@@ -44,7 +45,7 @@ export const useFilterStore = defineStore('filter', () => {
     () =>
       iconicTaxa.value.length > 0 ||
       (unit.value === 'month' ? !isFullYear.value : !isFullTenDay.value) ||
-      quality.value.length !== 2
+      photoOnly.value || quality.value.length !== 2
   )
 
   /** 旬序 → 起止日期窗（当年） / Ten-day indices → start/end date window (current year) */
@@ -74,6 +75,7 @@ export const useFilterStore = defineStore('filter', () => {
       ...(unit.value === 'tenDay'
         ? tenDayWindow(tenDayRange.value[0], tenDayRange.value[1])
         : monthWindow(monthRange.value[0], monthRange.value[1])),
+      ...(photoOnly.value ? { photoOnly: true } : {}),
       quality: [...quality.value].sort()
     }
   })
@@ -87,6 +89,7 @@ export const useFilterStore = defineStore('filter', () => {
       cityId: city.currentId,
       iconic: [...iconicTaxa.value].sort((a, b) => a - b),
       ...(u === 'tenDay' ? tenDayWindow(from, to) : monthWindow(from, to)),
+      ...(photoOnly.value ? { photoOnly: true } : {}),
       quality: [...quality.value].sort()
     }
   }
@@ -138,10 +141,11 @@ export const useFilterStore = defineStore('filter', () => {
     monthRange.value = [1, 12]
     tenDayRange.value = [1, 36]
     quality.value = [1, 2]
+    photoOnly.value = false
   }
 
   return {
-    iconicTaxa, unit, monthRange, tenDayRange, quality, isFullYear, isFullTenDay, hasFilter, query,
+    iconicTaxa, unit, monthRange, tenDayRange, quality, photoOnly, isFullYear, isFullTenDay, hasFilter, query,
     previewQuery, toggleTaxon, soloTaxon, setMonthRange, setTenDayRange, setUnit, reset
   }
 })

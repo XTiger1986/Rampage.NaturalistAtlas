@@ -87,6 +87,7 @@ namespace Rampage.NaturalistAtlas.BLL
                 Lat = po.Lat,
                 PhotoSquareUrl = po.PhotoSquareUrl,
                 UserLogin = po.UserLogin,
+                SourceUserId = po.SourceUserId,
                 Status = po.Status,
                 CreateTime = po.CreateTime
             }).ToList();
@@ -130,49 +131,92 @@ namespace Rampage.NaturalistAtlas.BLL
             {
                 return R.Failure("仅允许在「正常」与「隐藏」之间切换；源站已删除的记录为只读");
             }
-            Observation? origin = ObservationDao.SelectById(observationId);
-            if (origin == null)
+            if (!ObservationDao.UpdateModerationStatus(observationId, status))
             {
-                return R.Failure("指定的观察不存在");
+                return R.Failure("观察状态已变化或记录已下线，请刷新后核对");
             }
-            if (origin.Status == ObservationStatus.SourceDeleted)
-            {
-                return R.Failure("源站已删除的记录为只读，不可变更状态");
-            }
-            if (origin.Status == status)
-            {
-                return R.Success();
-            }
-
-            UpdateFields<Observation> fields = new();
-            fields.Set(m => m.Status, status);
-            fields.Set(m => m.UpdateTime, UtcNow);
-            bool ok = ObservationDao.UpdateById(observationId, fields);
-            if (ok)
-            {
-                InvalidatePublicCaches();
-            }
-            return ok ? R.Success() : R.Failure();
+            InvalidatePublicCaches();
+            return R.Success();
         }
 
         /// <inheritdoc/>
-        public R UpdateObservationsHiddenByAuthor(string userLogin)
+        public R PreviewAuthorHide(string observationId, string scope, int adminId)
         {
-            if (string.IsNullOrWhiteSpace(userLogin))
+            if (string.IsNullOrWhiteSpace(observationId) || adminId <= 0 || scope is not ("city" or "all"))
             {
-                return R.Failure("参数无效");
+                return R.Failure("请先选择一条观察并指定当前城市或全站");
             }
 
-            // 单条批量 UPDATE（事务内）：此前列全量载入 + 逐行 UpdateById，万条 = 万次往返且部分失败留混合态
-            // One bulk UPDATE in a transaction (the old per-row loop meant one round-trip per row and
-            // a mixed state on partial failure)
-            int affected = ObservationDao.UpdateHiddenByAuthor(userLogin, UtcNow);
+            AuthorHideBatchDto? preview = ObservationDao.PreviewAuthorHide(observationId, adminId, scope == "city");
+            return preview == null
+                ? R.Failure("观察已下线或缺少可靠的来源账号 ID，无法按作者批量隐藏")
+                : R.Success(preview);
+        }
+
+        /// <inheritdoc/>
+        public R PreviewSelectedHide(string[] observationIds, int adminId)
+        {
+            if (adminId <= 0) return R.Failure("请先登录");
+            AuthorHideBatchDto? preview = ObservationDao.PreviewSelectedHide(observationIds, adminId);
+            return preview == null
+                ? R.Failure("请勾选同一来源的 1 至 100 条正常观察。如状态已变化，请刷新后重新选择")
+                : R.Success(preview);
+        }
+
+        /// <inheritdoc/>
+        public R ApplyAuthorHide(HideByAuthorInput input, int adminId)
+        {
+            if (input == null || adminId <= 0 || !Guid.TryParseExact(input.BatchId, "N", out _)
+                || string.IsNullOrWhiteSpace(input.SourceUserId))
+            {
+                return R.Failure("请先预览并确认来源账号 ID");
+            }
+            return CompleteHide(input.BatchId, ObservationDao.ApplyAuthorHide(input.BatchId, input.SourceUserId, adminId));
+        }
+
+        /// <inheritdoc/>
+        public R ApplySelectedHide(string batchId, string[] observationIds, int adminId)
+        {
+            if (adminId <= 0 || !Guid.TryParseExact(batchId, "N", out _))
+            {
+                return R.Failure("请先预览勾选的观察");
+            }
+            return CompleteHide(batchId, ObservationDao.ApplySelectedHide(batchId, observationIds, adminId));
+        }
+
+        private R CompleteHide(string batchId, int affected)
+        {
             if (affected == 0)
             {
-                return R.Failure($"观察者「{userLogin}」名下没有可隐藏的正常观察");
+                return R.Failure("预览已失效、账号不匹配或记录范围已变化，请重新预览");
             }
             InvalidatePublicCaches();
-            return R.Success(affected);
+            return R.Success(new { BatchId = batchId, AffectedCount = affected });
+        }
+
+        /// <inheritdoc/>
+        public List<AuthorHideBatchDto> GetActiveAuthorHides(int adminId)
+        {
+            return ObservationDao.GetActiveAuthorHides(adminId);
+        }
+
+        /// <inheritdoc/>
+        public R UndoAuthorHide(string batchId, int adminId)
+        {
+            if (adminId <= 0 || !Guid.TryParseExact(batchId, "N", out _))
+            {
+                return R.Failure("请选择本人执行的批次");
+            }
+            int restored = ObservationDao.UndoAuthorHide(batchId, adminId);
+            if (restored < 0)
+            {
+                return R.Failure("批次不存在、已撤销或不属于当前账号，请刷新后核对");
+            }
+            if (restored > 0)
+            {
+                InvalidatePublicCaches();
+            }
+            return R.Success(restored);
         }
 
         /// <summary>

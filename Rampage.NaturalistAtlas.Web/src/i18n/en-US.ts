@@ -20,11 +20,14 @@ const enUS: typeof zhCN = {
     loading: 'Loading…',
     empty: 'No data',
     retry: 'Retry',
+    reconnect: 'Reconnect',
     all: 'All',
     records: 'records',
     observers: 'observers',
     submit: 'Submit',
     cancel: 'Cancel',
+    close: 'Close',
+    contentPaused: 'We can’t verify which observations are public. The map is still available. We’ll retry when connected.',
     viewDetail: 'Details',
     collapse: 'Collapse',
     expand: 'Expand',
@@ -35,6 +38,8 @@ const enUS: typeof zhCN = {
   format: {
     justNow: 'Just now',
     unidentified: 'Unidentified',
+    unknownAuthor: 'Unknown author',
+    unknownLicense: 'Unknown license',
     allRightsReserved: 'All rights reserved'
   },
   img: {
@@ -79,7 +84,12 @@ const enUS: typeof zhCN = {
     global: 'Global view',
     cityBounds: 'City viewport outline',
     globalProvider: 'Global source',
-    truncated: '{total} records matched; showing the latest {n}. Zoom in or filter to see more',
+    truncated: 'Showing the latest {n} of {total} city records. Zoom in to load nearby points.',
+    viewportTruncated: 'Showing the latest {n} of {total} in and around this view. Zoom in or filter.',
+    pointsFailed: 'Could not load points',
+    gbifScope: 'GBIF density shows all records. Filters apply to the local list only.',
+    inatScope: 'Density comes from iNaturalist. The list includes all indexed sources.',
+    inatMonthScope: 'iNaturalist density covers whole months. The list uses the selected dates.',
     globalSource: '{source} density tiles',
     returnToCity: 'Return to {city}',
     globalDegraded: 'Global tiles are temporarily unavailable (source not responding) and have been hidden',
@@ -139,7 +149,8 @@ const enUS: typeof zhCN = {
   explore: {
     latest: 'Latest records',
     inView: '{n} in view',
-    sortByDistance: 'Sort by distance',
+    photoOnly: 'Photos only',
+    sortByDistance: 'Sort loaded records by distance to map center',
     longitude: 'Longitude {from} – {to}',
     wrappedLongitude: 'Longitude {from} – {to} (across the date line)',
     latitude: 'Latitude {from} – {to}',
@@ -160,7 +171,10 @@ const enUS: typeof zhCN = {
     reachedOn: 'Reached on {date}',
     topObservers: 'Top observers',
     researchOnly: 'Research only',
-    freshness: 'Updated {t}'
+    synced: 'Last successful incremental sync · {t}',
+    noSync: 'No successful sync recorded',
+    noSourceDate: 'Unavailable from source',
+    freshness: 'Latest source publication · {t}'
   },
   species: {
     title: 'Species ranking',
@@ -192,7 +206,12 @@ const enUS: typeof zhCN = {
     curve: 'Emergence curve',
     matrix: 'Matrix',
     detailMode: 'Last 2 years (10-day)',
-    historyMode: 'All-time (monthly)',
+    historyMode: 'History (monthly)',
+    preparing: 'Updating the matrix. PNG export will be available when it finishes.',
+    histogramSource: 'iNaturalist full history',
+    localSource: 'Atlas observation records',
+    researchFallback: 'The source history has no quality breakdown. Only research-grade records in this atlas are shown.',
+    noHistory: 'Full history is unavailable. Only records in this atlas are shown.',
     allYear: 'All year',
     speciesCol: 'Species',
     sortByMonth: 'Sort by this month',
@@ -234,6 +253,8 @@ const enUS: typeof zhCN = {
     source: 'Scope: iNaturalist wanted (nearby minus local), refreshed weekly by the collector'
   },
   obs: {
+    unavailable: 'We couldn’t load this observation. It may be unavailable or the connection may be offline.',
+    withdrawn: 'This observation has been removed or is unavailable.',
     observer: 'Observer',
     observedOn: 'Observed on',
     license: 'License',

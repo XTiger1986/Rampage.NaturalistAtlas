@@ -23,16 +23,6 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Internal
     public static class WebLogicUtility
     {
         /// <summary>
-        /// 全量城市下拉选项：展示名以「城市（国家）」消歧义（种子有同名城市）。
-        /// 观察列表/采集任务/日志筛选与常规设置页共用；含停用城市（历史观察可能属于已停用城市）
-        /// Full city dropdown options with names disambiguated as "city (country)" (seeded names
-        /// collide); shared by the observation/sync/log filters and the settings page, disabled
-        /// cities included (history may belong to them)
-        /// </summary>
-        /// <param name="cityService">城市服务 / City service</param>
-        /// <param name="pageSize">拉取上限（种子 362 城，默认 500 全量）/ Fetch cap (362 seeded cities; 500 takes all)</param>
-        /// <returns>下拉选项 / Dropdown options</returns>
-        /// <summary>
         /// Timestamp-column end-of-day normalization: a date input yields midnight, which drops the
         /// rest of the day on timestamp columns. Used by both page controllers (list filters) and
         /// API controllers (CSV export) -- the old client-side rewrite appending 'T23:59:59' into
@@ -46,16 +36,14 @@ namespace Rampage.NaturalistAtlas.ManagementSite.Internal
                 : end;
         }
 
-        public static List<Models.CityOption> BuildCityOptions(ICityService cityService, int pageSize = 500)
+        /// <summary>含停用城市的历史筛选项。全量加载轻量选项，避免保存时丢掉分页之外的选择。</summary>
+        public static List<Models.CityOption> BuildCityOptions(ICityService cityService)
         {
-            (List<City> cityList, Dictionary<int, string> countryNameDict, _) =
-                cityService.GetCityPageList(new CityAdminFilter(), new PagerInfo { PageIndex = 1, PageSize = pageSize });
-            return cityList.ConvertAll(c => new Models.CityOption
+            return cityService.GetAdminCityOptions().ConvertAll(c => new Models.CityOption
             {
                 Id = c.Id,
-                DisplayName = countryNameDict.TryGetValue(c.CountryId, out string? countryName)
-                    ? $"{c.Name}（{countryName}）"
-                    : (c.Name ?? c.Id.ToString())
+                Enabled = c.Enabled,
+                DisplayName = c.DisplayName + (c.Enabled ? "" : "（已停用）")
             });
         }
 

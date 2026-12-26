@@ -72,7 +72,7 @@ namespace Rampage.NaturalistAtlas.WebApi.InternalApi
             {
                 ObservationDetailDto? detail = AtlasObservationService.GetDetail(id);
                 return detail == null
-                    ? R<ObservationDetailDto>.Failure("该观察不存在或已下线")
+                    ? R<ObservationDetailDto>.Create(410, "该观察不存在或已下线")
                     : R<ObservationDetailDto>.Success(detail);
             }
             catch (Exception ex)
