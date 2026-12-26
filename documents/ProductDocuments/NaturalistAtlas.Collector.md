@@ -36,6 +36,10 @@
 
 **对账与隐私**　iNaturalist 每批最多 100 个 ID，先检查响应完整性，再逐条复核缺席项。复核后仍缺席至少 5 条且占本批一半以上时，暂停本批缺席下线。明确私密或已模糊但无有效公开位置的记录撤下，有效模糊坐标按源更新。GBIF 单条对账仅在明确收到 HTTP 404 时按删除处理。日常重采不会自动恢复已撤下记录。
 
+**分类刷新**　iNaturalist 的 `/v2/taxa/{id}` 显式设置 `locale=en` 与 `fields=id,name,rank,iconic_taxon_id,ancestry,preferred_common_name,is_active,threatened`。仅接受唯一且编号相符、学名非空、阶元可识别、启用状态明确的结果。保留本地中文名，缺失的英文俗名、类群、祖先链和受威胁标记沿用旧值。校验失败的记录跳过写入，计入 `filtered_count`，日志注明跳过数量和单条原因。整批均无有效结果时任务记为失败，原档案保持不变。
+
+确认过的中间阶元 `subfamily`、`subgenus`、`superfamily` 和 `tribe` 允许刷新名称，保留原本地阶元，不强制归到上一级。本次历史空名称的修复和逐行回退见[专用脚本](../../scripts/repairs/20261227-inat-names.psql)。它只适用于两次已定位的旧任务，禁止纳入常规数据库部署。
+
 **物候历史**　候选查询、请求和缓存读取均校验 iNaturalist 来源。有效空结果保留原月谱，暂停公开旧缓存，7 天后可重试。请求全历史但仅看研究级或缺少可信历史时，改用本站逐月明细。接口以 `dataSource` 标明 `inatHistogram` 或 `local`，以 `fallbackReason` 说明 `researchOnly` 或 `noHistory`。有记录的首尾月份由 `coverageFrom`、`coverageTo` 返回，旧缓存可能缺失。
 
 **集邮缺口**　按 13 个类群轮流取页、去重并分配名额。预算耗尽时将未完成城市暂存到 `WantedDraft`，下轮从相应类群页码继续。只有满足完成条件才事务替换全城快照。结果缺失或分页矛盾时保留旧版。记录照片协议和原始署名，未确认的旧协议零值在公开接口返回空值。

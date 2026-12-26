@@ -261,6 +261,10 @@ namespace Rampage.NaturalistAtlas.Model.Dto.External
     /// </summary>
     public class InatTaxaResponse
     {
+        /// <summary>单个分类请求若返回总数，应与唯一结果一致。</summary>
+        [JsonPropertyName("total_results")]
+        public long? TotalResults { get; set; }
+
         /// <summary>结果集 / The result rows</summary>
         [JsonPropertyName("results")]
         public List<InatTaxonDto>? Results { get; set; }

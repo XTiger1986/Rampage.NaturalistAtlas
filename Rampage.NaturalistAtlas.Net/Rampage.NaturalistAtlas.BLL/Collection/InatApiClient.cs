@@ -77,7 +77,17 @@ namespace Rampage.NaturalistAtlas.Collection
         /// <returns>响应 / The response</returns>
         public Task<InatTaxaResponse?> FetchTaxaAsync(string sourceTaxonId)
         {
-            return GetJsonAsync<InatTaxaResponse>($"/taxa/{sourceTaxonId}");
+            return GetJsonAsync<InatTaxaResponse>($"/taxa/{sourceTaxonId}", BuildTaxonQuery());
+        }
+
+        // v2 的默认分类响应可能只含 ID。该字段集与观察内嵌的 taxon 路径不同。
+        internal static Dictionary<string, object?> BuildTaxonQuery()
+        {
+            return new Dictionary<string, object?>
+            {
+                ["fields"] = "id,name,rank,iconic_taxon_id,ancestry,preferred_common_name,is_active,threatened",
+                ["locale"] = "en"
+            };
         }
 
         /// <summary>

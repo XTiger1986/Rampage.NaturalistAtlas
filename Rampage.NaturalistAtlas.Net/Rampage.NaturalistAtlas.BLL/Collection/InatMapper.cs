@@ -186,6 +186,59 @@ namespace Rampage.NaturalistAtlas.Collection
             };
         }
 
+        /// <summary>刷新时先校验单条响应的身份和核心字段。可选信息缺失时保留已确认的旧值。</summary>
+        internal static Taxon? MapTaxonRefresh(InatTaxaResponse? response, Taxon existing, DateTime now, out string? rejection)
+        {
+            if (response?.Results is not { Count: 1 } rows || rows[0] is not InatTaxonDto dto
+                || (response.TotalResults.HasValue && response.TotalResults != 1))
+            {
+                rejection = "分类结果缺失或不唯一";
+                return null;
+            }
+            if (existing.Source != AtlasSource.INaturalist || dto.Id is not long id || id <= 0
+                || id.ToString(CultureInfo.InvariantCulture) != existing.SourceTaxonId)
+            {
+                rejection = "分类来源或编号不匹配";
+                return null;
+            }
+            // iNaturalist 还会返回本站枚举没有细分的中间阶元。允许核实过的阶元，
+            // 但不能用未知枚举冲掉有效档案，也不把亚科误记为科。
+            bool intermediateRank = dto.Rank is "subfamily" or "subgenus" or "superfamily" or "tribe";
+            if (string.IsNullOrWhiteSpace(dto.Name) || dto.Name.Length > 200
+                || (MapRank(dto.Rank) == TaxonRank.Unknown && !intermediateRank) || !dto.IsActive.HasValue)
+            {
+                rejection = "学名、阶元或启用状态缺失或无效";
+                return null;
+            }
+            if (dto.PreferredCommonName?.Length > 200 || dto.Ancestry?.Length > 500)
+            {
+                rejection = "分类名称或祖先链超过存储长度";
+                return null;
+            }
+
+            Taxon row = MapTaxon(dto, now);
+            row.Id = existing.Id;
+            row.CreateTime = existing.CreateTime;
+            row.ScientificName = dto.Name.Trim();
+            if (intermediateRank)
+            {
+                row.Rank = existing.Rank;
+            }
+            row.CommonNameCn = existing.CommonNameCn;
+            row.CommonNameEn = string.IsNullOrWhiteSpace(dto.PreferredCommonName) ? existing.CommonNameEn : dto.PreferredCommonName.Trim();
+            row.Threatened = dto.Threatened ?? existing.Threatened;
+            if (string.IsNullOrWhiteSpace(dto.Ancestry))
+            {
+                row.Ancestry = existing.Ancestry;
+            }
+            if (row.IconicTaxon == IconicTaxon.Unknown)
+            {
+                row.IconicTaxon = existing.IconicTaxon;
+            }
+            rejection = null;
+            return row;
+        }
+
         /// <summary>源站类群代码换算，无匹配归未知 / Translate the source iconic code; unmatched falls back to Unknown</summary>
         public static IconicTaxon MapIconic(int? iconicTaxonId)
         {

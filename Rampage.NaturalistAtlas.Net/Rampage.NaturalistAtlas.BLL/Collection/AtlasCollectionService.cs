@@ -648,28 +648,33 @@ namespace Rampage.NaturalistAtlas.Collection
             List<Taxon> refreshed = new List<Taxon>();
             foreach (Taxon existing in batch)
             {
-                InatTaxaResponse? response = await api.FetchTaxaAsync(existing.SourceTaxonId);
-                InatTaxonDto? dto = response?.Results != null && response.Results.Count > 0 ? response.Results[0] : null;
-                if (dto == null)
+                if (!long.TryParse(existing.SourceTaxonId, NumberStyles.None, CultureInfo.InvariantCulture, out long sourceId) || sourceId <= 0)
                 {
+                    result.FilteredCount++;
+                    LogInfo($"[iNat分类刷新] 跳过本地分类 {existing.Id}，源站编号无效");
                     continue;
                 }
-                Taxon row = InatMapper.MapTaxon(dto, now);
-                row.Id = existing.Id;
-                row.CommonNameCn = existing.CommonNameCn;
-                row.CreateTime = existing.CreateTime;
+                InatTaxaResponse? response = await api.FetchTaxaAsync(existing.SourceTaxonId);
+                Taxon? row = InatMapper.MapTaxonRefresh(response, existing, now, out string? rejection);
+                if (row == null)
+                {
+                    result.FilteredCount++;
+                    LogInfo($"[iNat分类刷新] 跳过源站分类 {existing.SourceTaxonId}，{rejection}");
+                    continue;
+                }
                 refreshed.Add(row);
                 if (refreshed.Count % 25 == 0)
                 {
                     LogInfo($"[iNat分类刷新] 已刷新{refreshed.Count}/{batch.Count} 请求{result.RequestCount}");
                 }
             }
-            if (refreshed.Count > 0)
+            if (refreshed.Count == 0)
             {
-                TaxonDao.SaveBatch(refreshed);
-                result.UpdateCount = refreshed.Count;
+                throw new InvalidDataException($"iNat 分类刷新全部校验失败，异常跳过 {result.FilteredCount} 条，未覆盖原档案");
             }
-            result.Message = $"刷新{refreshed.Count}/{batch.Count}条分类 请求{result.RequestCount}";
+            TaxonDao.SaveBatch(refreshed);
+            result.UpdateCount = refreshed.Count;
+            result.Message = $"刷新{refreshed.Count}/{batch.Count}条分类 异常跳过{result.FilteredCount} 请求{result.RequestCount}";
             return result;
         }
 

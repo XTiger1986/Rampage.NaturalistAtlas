@@ -1,0 +1,96 @@
+-- One-time repair for the two confirmed iNaturalist refresh runs. Run from
+-- a new private working directory, with psql -X -v action=apply|undo.
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL lock_timeout = '8s';
+SET LOCAL statement_timeout = '90s';
+SET LOCAL search_path = public;
+SELECT :'action' = 'apply' AS applying, :'action' = 'undo' AS undoing \gset
+DO $$
+BEGIN
+    IF (SELECT dbversion FROM rampage_deploy_version) IS DISTINCT FROM 202612270006001
+    THEN RAISE EXCEPTION 'Unexpected business schema'; END IF;
+END $$;
+
+CREATE TEMP TABLE evidence (
+    id text PRIMARY KEY, before_row jsonb NOT NULL, after_row jsonb NOT NULL
+) ON COMMIT DROP;
+CREATE TEMP TABLE classes (
+    id text PRIMARY KEY, taxon_id text NOT NULL, old_class smallint NOT NULL CHECK(old_class=14),
+    new_class smallint NOT NULL CHECK(new_class BETWEEN 1 AND 13), stamp timestamp NOT NULL
+) ON COMMIT DROP;
+
+\if :applying
+CREATE TEMP TABLE verified (
+    source_id text PRIMARY KEY CHECK (source_id ~ '^[1-9][0-9]*$'),
+    scientific text NOT NULL CHECK (length(trim(scientific)) BETWEEN 1 AND 200),
+    taxon_rank text NOT NULL, iconic_id int NOT NULL, ancestry text NOT NULL CHECK (ancestry ~ '^[0-9/]+$'),
+    english text, active boolean NOT NULL CHECK(active)
+) ON COMMIT DROP;
+\copy verified FROM 'verified.csv' WITH (FORMAT csv, HEADER true, ENCODING 'UTF8')
+LOCK TABLE taxon, observation IN SHARE ROW EXCLUSIVE MODE;
+-- The row must still have the exact blank profile produced by the old refresh.
+WITH target AS MATERIALIZED (
+    SELECT t.id, to_jsonb(t) AS prior, v.scientific, v.english, replace(v.ancestry,'/','-') AS lineage,
+        CASE v.taxon_rank WHEN 'kingdom' THEN 1 WHEN 'phylum' THEN 2 WHEN 'class' THEN 3
+          WHEN 'order' THEN 4 WHEN 'family' THEN 5 WHEN 'genus' THEN 6 WHEN 'species' THEN 7
+          WHEN 'subspecies' THEN 8 WHEN 'variety' THEN 9 WHEN 'form' THEN 10
+          WHEN 'hybrid' THEN 11 WHEN 'genushybrid' THEN 11
+          WHEN 'tribe' THEN 0 WHEN 'superfamily' THEN 0 WHEN 'subfamily' THEN 0 WHEN 'subgenus' THEN 0 END AS mapped_rank,
+        CASE v.iconic_id WHEN 3 THEN 1 WHEN 40151 THEN 2 WHEN 20978 THEN 3 WHEN 26036 THEN 4
+          WHEN 47178 THEN 5 WHEN 47158 THEN 6 WHEN 47119 THEN 7 WHEN 47115 THEN 8
+          WHEN 47126 THEN 9 WHEN 47170 THEN 10 WHEN 1 THEN 11 WHEN 47686 THEN 12 WHEN 48222 THEN 13 END AS mapped_class
+    FROM taxon t JOIN verified v ON t.source_taxon_id=v.source_id
+    WHERE t.source=1 AND t.scientific_name='' AND t.common_name_cn='' AND t.common_name_en=''
+      AND t.ancestry='' AND t.rank=0 AND t.iconic_taxon=14 AND t.status=1
+      AND t.update_time IN ('2026-11-30 03:00:00.153448','2026-12-01 03:00:00.246199')
+), fixed AS (
+    UPDATE taxon t SET scientific_name=trim(k.scientific), rank=k.mapped_rank,
+        common_name_en=coalesce(k.english,''), ancestry=k.lineage,
+        iconic_taxon=k.mapped_class, update_time=LOCALTIMESTAMP
+    FROM target k WHERE t.id=k.id
+    RETURNING t.id, k.prior, to_jsonb(t) AS current_row
+)
+INSERT INTO evidence SELECT * FROM fixed;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM evidence) <> 200 OR (SELECT count(*) FROM verified) <> 200
+    THEN RAISE EXCEPTION 'Expected exactly 200 verified matches'; END IF;
+END $$;
+-- Refresh only the derived filter field on public observations of that same source.
+WITH fixed AS (
+    UPDATE observation o SET iconic_taxon=(e.after_row->>'iconic_taxon')::smallint
+    FROM evidence e WHERE o.taxon_id=e.id AND o.source=1 AND o.iconic_taxon=14
+      AND o.status=0 AND o.geoprivacy IN (0,1) AND o.withdrawal_reason IS NULL
+    RETURNING o.id, o.taxon_id, 14, o.iconic_taxon, o.update_time
+)
+INSERT INTO classes SELECT * FROM fixed;
+\copy evidence TO 'taxon-evidence.csv' WITH (FORMAT csv, HEADER true, ENCODING 'UTF8')
+\copy classes TO 'class-evidence.csv' WITH (FORMAT csv, HEADER true, ENCODING 'UTF8')
+\elif :undoing
+\copy evidence FROM 'taxon-evidence.csv' WITH (FORMAT csv, HEADER true, ENCODING 'UTF8')
+\copy classes FROM 'class-evidence.csv' WITH (FORMAT csv, HEADER true, ENCODING 'UTF8')
+LOCK TABLE taxon, observation IN SHARE ROW EXCLUSIVE MODE;
+DO $$
+DECLARE changed integer;
+BEGIN
+    IF (SELECT count(*) FROM evidence) <> 200 THEN RAISE EXCEPTION 'Invalid evidence'; END IF;
+    UPDATE observation o SET iconic_taxon=c.old_class FROM classes c JOIN evidence e ON e.id=c.taxon_id
+    WHERE o.id=c.id AND o.taxon_id=c.taxon_id AND o.source=1 AND o.iconic_taxon=c.new_class
+      AND o.update_time=c.stamp AND o.status=0 AND o.geoprivacy IN (0,1) AND o.withdrawal_reason IS NULL;
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    IF changed <> (SELECT count(*) FROM classes) THEN RAISE EXCEPTION 'Observation changed after repair'; END IF;
+    UPDATE taxon t SET scientific_name=b.scientific_name, rank=b.rank, common_name_en=b.common_name_en,
+        ancestry=b.ancestry, iconic_taxon=b.iconic_taxon, update_time=b.update_time
+    FROM evidence e CROSS JOIN LATERAL jsonb_populate_record(NULL::taxon, e.before_row) b
+    WHERE t.id=e.id AND t.id=b.id AND t.source=1 AND t.source_taxon_id=b.source_taxon_id
+      AND to_jsonb(t)=e.after_row;
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    IF changed <> 200 THEN RAISE EXCEPTION 'Taxon changed after repair'; END IF;
+END $$;
+\else
+DO $$ BEGIN RAISE EXCEPTION 'Choose action apply or undo'; END $$;
+\endif
+UPDATE atlas_visibility SET generation=generation+1, changed_by=pg_current_xact_id() WHERE singleton;
+SELECT :'action' AS operation, (SELECT count(*) FROM evidence) AS taxa, (SELECT count(*) FROM classes) AS classifications;
+COMMIT;
